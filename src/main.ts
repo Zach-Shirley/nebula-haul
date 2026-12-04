@@ -31,7 +31,7 @@ const scores = () => readJSON<Record<string, ScoreRow[]>>(SCORE_KEY, {});
 // ---------- Helpers ----------
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
-const short = (n: number) => Math.abs(n) >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : Math.abs(n) >= 1e4 ? `${(n / 1e3).toFixed(1)}k` : fmt(n);
+const short = (n: number) => Math.abs(n) >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : Math.abs(n) >= 1e4 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, "")}k` : fmt(n);
 const crs = (n: number) => `<span class="cr">◈</span>${short(n)}`;
 const cr = (n: number) => `<span class="cr">◈</span>${fmt(n)}`;
 const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -125,7 +125,7 @@ function showTitle() {
       ${(Object.keys(MODES) as ModeId[]).map((m, i) => `
         <button class="mode ${!saved && m === 'classic' ? 'primary' : ''}" data-mode="${m}">
           <b>${MODES[m].name}</b><small>${MODES[m].blurb}</small>
-          <em>${best(m) !== undefined ? `Best ${cr(best(m)!)} <span class="stars sm">${starStr(starsFor(m, best(m)!))}</span>` : `★ goal ${fmt(GOALS[m][0])}`}</em>
+          <em>${best(m) !== undefined ? `Best ${cr(best(m)!)} <span class="stars sm">${starStr(starsFor(m, best(m)!))}</span>` : `★ ${short(GOALS[m][0])} · ★★ ${short(GOALS[m][1])} · ★★★ ${short(GOALS[m][2])}`}</em>
           <kbd>${i + 1}</kbd>
         </button>`).join('')}
     </div>
@@ -391,10 +391,10 @@ function showMap(initial?: PortId) {
         ${p.ring ? `<ellipse cx="${p.x}" cy="${p.y}" rx="8" ry="2.2" class="ring"/>` : ''}
         <text x="${p.x}" y="${p.y + (p.y > 85 || (p.id === s.port && p.y > 12) ? -9 : 11)}" class="pname">${p.id === s.port ? '📍 ' : ''}${p.name}</text>
         ${p.id !== s.port ? `<text x="${p.x + 6}" y="${p.y - 5}" class="pnum">${others.indexOf(p) + 1}</text>` : ''}
-        ${hints && hints[p.id] && hints[p.id]!.profit > 0 ? `<g class="hint"><rect x="${p.x - 7.5}" y="${p.y + (p.y > 85 ? -21 : 13)}" width="15" height="5.6" rx="2.8"/><text x="${p.x}" y="${p.y + (p.y > 85 ? -16.9 : 17.1)}">+${short(hints[p.id]!.profit)}</text></g>` : ''}
+        ${hints && hints[p.id] && hints[p.id]!.profit > 0 ? (() => { const hx = p.x > 80 ? p.x - 16 : p.x + 16; return `<g class="hint"><rect x="${hx - 7.5}" y="${p.y - 2.8}" width="15" height="5.6" rx="2.8"/><text x="${hx}" y="${p.y + 1.3}">+${short(hints[p.id]!.profit)}</text></g>`; })() : ''}
       </g>`).join('')}
     </svg>`;
-    let panel = '<p class="dim center">Tap a port on the map (or press its number) to see what it pays.</p>';
+    let panel = '<p class="dim center">Tap a port on the map  to see what it pays.</p>';
     if (target) {
       const t = PORT[target], d = E.travelDays(s, target), ok = E.canTravel(s, target), seen = E.knownPrices(s, target), live = !!E.level(s, 'scanner');
       const risk = E.dangerLabel(s, target);
@@ -564,7 +564,7 @@ function showShipyard() {
     shields: { icon: '🛡️', name: 'Shields', now: `Level ${s.shields}`, next: s.shields < 3 ? `Level ${s.shields + 1}: win more fights, lose less in storms` : '' },
     turret: { icon: '🔫', name: 'Laser Turret', now: has('turret') ? 'Fights +22%' : 'Not installed', next: has('turret') ? '' : 'Win far more pirate fights (and their loot)' },
     decoys: { icon: '🎈', name: 'Decoy Balloons', now: has('decoys') ? 'Pirates chase your decoys' : 'Not installed', next: has('decoys') ? '' : 'Pirates find you about 3× less often' },
-    scanner: { icon: '📡', name: 'Trade Scanner', now: has('scanner') ? 'Live prices for every port' : 'Not installed', next: has('scanner') ? '' : 'See live prices for every port on the map' },
+    scanner: { icon: '📡', name: 'Trade Scanner', now: has('scanner') ? 'Live prices for every port' : 'Not installed', next: has('scanner') ? '' : 'Map prices update live, instead of showing the last ones you heard' },
     computer: { icon: '🧠', name: 'Trade Computer', now: has('computer') ? 'Best haul shown on the map' : 'Not installed', next: has('computer') ? '' : 'The map shows the most profitable trip to each port' },
   };
   const branches: [string, E.UpgradeId[]][] = [
@@ -573,13 +573,13 @@ function showShipyard() {
   const order = branches.flatMap(b => b[1]);
   const node = (u: E.UpgradeId, child: boolean) => {
     const c = info[u], cost = E.upgradeCost(s, u), max = E.upgradeMax(u), lvl = E.level(s, u), lock = E.upgradeLocked(s, u);
-    const needName = lock ? `${info[lock[0]].name}${lock[1] > 1 ? ` ${'I'.repeat(lock[1])}` : ''}` : '';
+    const needName = lock ? `${info[lock[0]].name} level ${lock[1]}` : '';
     const action = cost === null ? '<span class="maxed">MAX</span>'
       : lock ? `<span class="locked">🔒 Needs ${needName}</span>`
       : `<button class="btn ${cost <= s.cash ? 'primary' : ''} small" data-u="${u}" ${cost <= s.cash ? '' : 'disabled'}><kbd>${order.indexOf(u) + 1}</kbd>${cr(cost)}</button>`;
     return `<div class="upg ${child ? 'child' : ''} ${lock ? 'is-locked' : ''} ${cost === null ? 'is-max' : ''}"><div class="upg-icon">${c.icon}</div><div class="upg-info"><b>${c.name}</b>
       <div class="pips">${Array.from({ length: max }, (_, k) => `<i class="${k < lvl ? 'on' : ''}"></i>`).join('')}</div>
-      <small>${lvl ? `Now: ${c.now}` : ''}${c.next ? `${lvl ? '<br>' : ''}${lvl ? 'Next: ' : ''}${c.next}` : ''}</small></div>${action}</div>`;
+      <small>${lvl || max > 1 ? `Now: ${c.now}` : ''}${c.next ? `${lvl || max > 1 ? '<br>Next: ' : ''}${c.next}` : ''}</small></div>${action}</div>`;
   };
   openModal(`<h2>🛠️ ${p.name} Shipyard</h2><p class="tag">You have ${cr(s.cash)}. Some modules unlock after a base upgrade.</p>
     <div class="tree">${branches.map(([name, ids]) => `<section class="branch"><h3>${name}</h3>${ids.map((u, i) => node(u, i > 0)).join('')}</section>`).join('')}</div>
@@ -701,7 +701,7 @@ function endRun() {
     <div class="final">${cr(sc.total)}</div>
     <div class="stars big">${starStr(stars)}</div>
     <p class="rank">${rank}</p>
-    <p class="dim goalline">${stars < 3 ? `Next star at ${cr(GOALS[s.mode][stars])}` : 'Three-star trader!'}${s.debt === 0 ? ' · 🎖️ Debt free' : ''}</p>
+    <p class="dim goalline">${stars < 3 ? `Next star at ${cr(GOALS[s.mode][stars])}` : 'Three-star trader!'}</p>
     <div class="breakdown">
       <div><span>Credits</span><b>${cr(sc.cash)}</b></div>
       ${sc.cargo ? `<div><span>Cargo sold</span><b>+${fmt(sc.cargo)}</b></div>` : ''}

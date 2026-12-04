@@ -402,13 +402,13 @@ export function encounterChoices(s: State): Choice[] {
     case 'trader': {
       const n = Math.min(e.qty, holdFree(s), Math.floor(s.cash / e.price));
       return [
-        { id: 'deal', label: n > 0 ? `Buy ${n} for ${n * e.price}` : 'Buy', detail: `${e.price} each (normally about ${GOOD[e.good].base}).`, disabled: n <= 0 },
+        { id: 'deal', label: n > 0 ? `Buy ${n} for ${n * e.price}` : 'Buy', detail: n > 0 ? `${e.price} each (normally about ${GOOD[e.good].base}).${n < e.qty ? ` That's all you can ${holdFree(s) < e.qty ? 'fit' : 'afford'}.` : ''}` : holdFree(s) <= 0 ? 'Your hold is full, so there is no room for it.' : `Not enough credits (${e.price} each).`, disabled: n <= 0 },
         { id: 'pass', label: 'No thanks', detail: 'Keep flying.' },
       ];
     }
     case 'derelict':
       return [
-        { id: 'board', label: 'Board it', detail: `Maybe ${e.qty} ${GOOD[e.good].name} and credits inside. Something might still be living in there…`, odds: boardOdds(s) },
+        { id: 'board', label: 'Board it', detail: `${holdFree(s) > 0 ? `Maybe ${Math.min(e.qty, holdFree(s))} ${GOOD[e.good].name} and credits inside` : 'Credits inside (your hold is too full for cargo)'}. Something might still be living in there…`, odds: boardOdds(s) },
         { id: 'salvage', label: 'Salvage the hull', detail: 'Strip some scrap from the outside. Small but safe.' },
         { id: 'leave', label: 'Leave it', detail: 'Creepy. Keep flying.' },
       ];
