@@ -3,3 +3,6 @@ dist
 .vercel
 test-shots
 *.log
+
+.vercel
+.env*
