@@ -251,6 +251,17 @@ describe('early grace', () => {
   });
 });
 
+describe('daily run', () => {
+  it('the same day gives the same galaxy, a different day a different one', async () => {
+    const { dailySeed, MODES } = await import('../src/data');
+    const a = E.newGame('daily', dailySeed('2026-12-04')), b = E.newGame('daily', dailySeed('2026-12-04')), c = E.newGame('daily', dailySeed('2026-12-05'));
+    expect(a.maxDays).toBe(MODES.daily.days);
+    expect(E.buyPrice(a, 'maps', 'rust')).toBe(E.buyPrice(b, 'maps', 'rust'));
+    expect(a.events).toEqual(b.events);
+    expect(JSON.stringify(a.jitter)).not.toBe(JSON.stringify(c.jitter));
+  });
+});
+
 describe('travel', () => {
   it('trips take days and cannot run past the end', () => {
     const s = E.newGame('quick', 4);

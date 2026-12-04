@@ -5,14 +5,14 @@ import './style.css';
 import * as E from './engine';
 import {
   GOODS, GOOD, PORTS, PORT, MODES, HOLD_LEVELS, ENGINE_LEVELS, WAREHOUSE_COST, WAREHOUSE_SPACE, INTEREST,
-  GOALS, starsFor, rankFor, type GoodId, type PortId, type ModeId,
+  GOALS, starsFor, rankFor, dailyKey, dailySeed, type GoodId, type PortId, type ModeId,
 } from './data';
 import { unlock, sfx, setMusic, setSfx } from './audio';
 import { startStars } from './stars';
 
 // ---------- Storage ----------
 const SAVE_KEY = 'nebula-haul:save:v1', SCORE_KEY = 'nebula-haul:scores:v1', SET_KEY = 'nebula-haul:settings:v1';
-interface ScoreRow { score: number; rank: string; date: string; stars?: number }
+interface ScoreRow { score: number; rank: string; date: string; stars?: number; daily?: string }
 const settings = { music: true, sfx: true, seenHow: false, ...readJSON<Record<string, boolean>>(SET_KEY, {}) };
 function readJSON<T>(k: string, d: T): T { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) as T : d; } catch { return d; } }
 function writeJSON(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full or blocked */ } }
@@ -25,6 +25,7 @@ function loadSave(): E.State | null {
   const s = readJSON<E.State | null>(SAVE_KEY, null);
   return s && s.v === 1 && !s.over ? E.migrate(s) : null;
 }
+const todayLabel = () => new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 const starStr = (n: number) => '★'.repeat(n) + '☆'.repeat(3 - n);
 const scores = () => readJSON<Record<string, ScoreRow[]>>(SCORE_KEY, {});
 
@@ -114,7 +115,7 @@ function showTitle() {
   document.querySelectorAll('.confetti').forEach(c => c.remove());
   const saved = loadSave();
   const sc = scores();
-  const best = (m: ModeId) => sc[m]?.[0]?.score;
+  const best = (m: ModeId) => (m === 'daily' ? sc[m]?.find(r => r.daily === dailyKey()) : sc[m]?.[0])?.score;
   app.innerHTML = `
   <section class="title">
     <div class="title-art">${planet('glitter', 150)}<div class="ship-icon">${shipSvg()}</div></div>
@@ -124,8 +125,8 @@ function showTitle() {
     <div class="modes">
       ${(Object.keys(MODES) as ModeId[]).map((m, i) => `
         <button class="mode ${!saved && m === 'classic' ? 'primary' : ''}" data-mode="${m}">
-          <b>${MODES[m].name}</b><small>${MODES[m].blurb}</small>
-          <em>${best(m) !== undefined ? `Best ${cr(best(m)!)} <span class="stars sm">${starStr(starsFor(m, best(m)!))}</span>` : `★ ${short(GOALS[m][0])} · ★★ ${short(GOALS[m][1])} · ★★★ ${short(GOALS[m][2])}`}</em>
+          <b>${MODES[m].name}${m === 'daily' ? ` <span class="today">${todayLabel()}</span>` : ''}</b><small>${MODES[m].blurb}</small>
+          <em>${best(m) !== undefined ? `${m === 'daily' ? 'Today' : 'Best'} ${cr(best(m)!)} <span class="stars sm">${starStr(starsFor(m, best(m)!))}</span>` : `★ ${short(GOALS[m][0])} · ★★ ${short(GOALS[m][1])} · ★★★ ${short(GOALS[m][2])}`}</em>
           <kbd>${i + 1}</kbd>
         </button>`).join('')}
     </div>
@@ -152,7 +153,7 @@ function bindToggles() {
 }
 function startRun(mode: ModeId) {
   unlock(); sfx('click');
-  const go = () => { S = E.newGame(mode); save(); enterGame(); if (!settings.seenHow) { settings.seenHow = true; saveSettings(); showHow(); } };
+  const go = () => { S = E.newGame(mode, mode === 'daily' ? dailySeed() : undefined); save(); enterGame(); if (!settings.seenHow) { settings.seenHow = true; saveSettings(); showHow(); } };
   if (loadSave()) {
     openModal(`<h2>Start a new run?</h2><p class="tag">Your saved run will be lost.</p>
       <div class="stack"><button class="btn primary" id="yes" data-autofocus>Start new run</button><button class="btn" data-close>Keep my save</button></div>`,
@@ -625,6 +626,7 @@ function showBank() {
 }
 
 // ---------- Storage ----------
+let storeStep = 0; // 0 = everything
 function showStorage() {
   const s = S!;
   const w = s.warehouses[s.port];
@@ -641,13 +643,16 @@ function showStorage() {
   const used = E.warehouseUsed(s);
   openModal(`<h2>📦 Your storage at ${PORT[s.port].name}</h2>
     <p class="tag">Stored ${used}/${WAREHOUSE_SPACE} · Hold ${E.holdUsed(s)}/${E.holdCap(s)}</p>
+    <div class="quick step"><span class="dim">Move</span>${([1, 10, 0] as const).map(n => `<button class="chip ${storeStep === n ? 'primary' : ''}" data-step="${n}">${n || 'All'}</button>`).join('')}</div>
     <div class="store-rows">${GOODS.filter(g => s.cargo[g.id] || w[g.id]).map(g => `<div class="srow"><span>${g.emoji} ${g.name}</span>
       <span class="dim">ship ${s.cargo[g.id]} · stored ${w[g.id]}</span>
       <button class="chip" data-st="${g.id}" ${s.cargo[g.id] && used < WAREHOUSE_SPACE ? '' : 'disabled'}>Store ↓</button>
       <button class="chip" data-tk="${g.id}" ${w[g.id] && E.holdFree(s) ? '' : 'disabled'}>Take ↑</button></div>`).join('') || '<p class="dim">Nothing in your hold or storage yet.</p>'}</div>
     ${elseHtml}<button class="btn ghost" data-close data-autofocus>Done</button>`);
-  document.querySelectorAll<HTMLElement>('[data-st]').forEach(b => b.onclick = () => { E.store(s, b.dataset.st as GoodId, 9999); sfx('buy'); render(); showStorage(); });
-  document.querySelectorAll<HTMLElement>('[data-tk]').forEach(b => b.onclick = () => { E.take(s, b.dataset.tk as GoodId, 9999); sfx('sell'); render(); showStorage(); });
+  const amt = () => storeStep || 9999;
+  document.querySelectorAll<HTMLElement>('[data-step]').forEach(b => b.onclick = () => { storeStep = +b.dataset.step!; sfx('click'); showStorage(); });
+  document.querySelectorAll<HTMLElement>('[data-st]').forEach(b => b.onclick = () => { E.store(s, b.dataset.st as GoodId, amt()); sfx('buy'); render(); showStorage(); });
+  document.querySelectorAll<HTMLElement>('[data-tk]').forEach(b => b.onclick = () => { E.take(s, b.dataset.tk as GoodId, amt()); sfx('sell'); render(); showStorage(); });
 }
 
 // ---------- Menu / end ----------
@@ -685,7 +690,7 @@ function endRun() {
   const all = scores();
   const list = all[s.mode] ?? [];
   const stars = starsFor(s.mode, sc.total);
-  const row: ScoreRow = { score: sc.total, rank, stars, date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) };
+  const row: ScoreRow = { score: sc.total, rank, stars, daily: s.mode === 'daily' ? dailyKey() : undefined, date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) };
   if (sc.total > 0) list.push(row);
   list.sort((a, b) => b.score - a.score);
   const place = list.indexOf(row);
@@ -696,7 +701,7 @@ function endRun() {
   const best = place === 0;
   const bdg = E.badges(s);
   openModal(`<div class="end">
-    <small class="eyebrow">${MODES[s.mode].name} · ${s.maxDays} days</small>
+    <small class="eyebrow">${MODES[s.mode].name} · ${s.mode === 'daily' ? todayLabel() : `${s.maxDays} days`}</small>
     <h2>${best ? '🏆 New high score!' : sc.total > 0 ? 'Run complete!' : 'Ouch! In the red'}</h2>
     <div class="final">${cr(sc.total)}</div>
     <div class="stars big">${starStr(stars)}</div>
@@ -765,7 +770,7 @@ window.addEventListener('keydown', e => {
   }
   if (!S) {
     const n = parseInt(e.key, 10);
-    if (n >= 1 && n <= 3) startRun((['quick', 'classic', 'marathon'] as ModeId[])[n - 1]);
+    if (n >= 1 && n <= 4) startRun((['quick', 'classic', 'marathon', 'daily'] as ModeId[])[n - 1]);
     return;
   }
   const k = e.key.toLowerCase();

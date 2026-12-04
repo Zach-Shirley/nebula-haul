@@ -107,11 +107,12 @@ export const INTEREST = 0.03;       // per day on debt
 export const START_CASH = 1500;
 export const START_DEBT = 1000;
 
-export type ModeId = 'quick' | 'classic' | 'marathon';
+export type ModeId = 'quick' | 'classic' | 'marathon' | 'daily';
 export const MODES: Record<ModeId, { name: string; days: number; blurb: string }> = {
   quick: { name: 'Quick Haul', days: 15, blurb: '15 days. A fast run.' },
   classic: { name: 'Classic', days: 30, blurb: '30 days. The full trip.' },
   marathon: { name: 'Marathon', days: 50, blurb: '50 days. Build an empire.' },
+  daily: { name: 'Daily Run', days: 20, blurb: '20 days. Same galaxy for everyone today.' },
 };
 
 /** Net-worth targets for one, two and three stars in each run length. */
@@ -119,7 +120,18 @@ export const GOALS: Record<ModeId, [number, number, number]> = {
   quick: [8000, 20000, 40000],
   classic: [20000, 60000, 150000],
   marathon: [60000, 200000, 500000],
+  daily: [12000, 30000, 60000],
 };
+
+/** Today's date (local) as a seed, so every Daily Run started today has the same prices, events and encounters. */
+export function dailyKey(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+export function dailySeed(key = dailyKey()) {
+  let h = 2166136261;
+  for (const c of `space-cargo-${key}`) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); }
+  return h | 0;
+}
 export function starsFor(mode: ModeId, score: number) {
   return GOALS[mode].filter(g => score >= g).length;
 }
