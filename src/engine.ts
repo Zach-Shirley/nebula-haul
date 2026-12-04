@@ -1,6 +1,6 @@
 // Space Cargo Trader rules, kept apart from drawing. State is plain JSON so it can be saved and reloaded.
 import {
-  GOODS, GOOD, GOOD_IDS, PORTS, PORT, HOLD_LEVELS, HOLD_COSTS, ENGINE_LEVELS, ENGINE_COSTS, SHIELD_COSTS, SCANNER_COSTS, DECOY_COSTS,
+  GOODS, GOOD, GOOD_IDS, PORTS, PORT, HOLD_LEVELS, HOLD_COSTS, ENGINE_LEVELS, ENGINE_COSTS, SHIELD_COSTS, SCANNER_COSTS, DECOY_COSTS, TURRET_COSTS, AFTERBURNER_COSTS, COMPUTER_COSTS,
   WAREHOUSE_COST, WAREHOUSE_SPACE, INTEREST, START_CASH, START_DEBT, MODES,
   type GoodId, type PortId, type ModeId,
 } from './data';
@@ -24,7 +24,10 @@ export type Encounter =
   | { kind: 'pirates'; strength: number }
   | { kind: 'storm' }
   | { kind: 'crate'; good: GoodId; qty: number; cash: number }
-  | { kind: 'trader'; good: GoodId; qty: number; price: number };
+  | { kind: 'trader'; good: GoodId; qty: number; price: number }
+  | { kind: 'derelict'; good: GoodId; qty: number; cash: number }
+  | { kind: 'distress'; reward: number }
+  | { kind: 'asteroids'; ore: number };
 
 export interface State {
   v: 1;
@@ -43,6 +46,11 @@ export interface State {
   shields: number;
   scanner?: number;    // 0/1, optional so v1.0 saves still load
   decoys?: number;
+  turret?: number;
+  afterburner?: number;
+  computer?: number;
+  history?: number[];   // net worth at the start of each day, for the score chart
+  visited?: PortId[];
   warehouses: Partial<Record<PortId, Stock>>;
   jitter: Record<PortId, Stock>;
   drift: Record<PortId, Stock>;    // log of slow random price drift
@@ -55,7 +63,7 @@ export interface State {
   encounter: Encounter | null;
   over: boolean;
   rescued?: boolean;
-  stats: { trips: number; sold: number; profit: number; piratesBeaten: number; bestSale: number };
+  stats: { trips: number; sold: number; profit: number; piratesBeaten: number; bestSale: number; helped?: number; salvaged?: number };
 }
 
 // ---------- RNG (mulberry32, state kept in the save) ----------
@@ -94,11 +102,15 @@ export function newGame(mode: ModeId, seed = (Math.random() * 2 ** 31) | 0): Sta
   spawnEvent(s, 1);
   // Day-one price board: you start knowing every market, and it goes stale as days pass.
   for (const p of PORTS) record(s, p.id);
+  s.history = [START_CASH - START_DEBT];
+  s.visited = ['nova'];
   return s;
 }
 
 /** Bring an older save up to date (new ports added in v1.1). */
 export function migrate(s: State): State {
+  s.history ??= [];
+  s.visited ??= [s.port];
   for (const p of PORTS) {
     if (s.jitter[p.id]) continue;
     s.jitter[p.id] = emptyStock(); s.drift[p.id] = emptyStock(); s.pressure[p.id] = emptyStock(); s.prevRef[p.id] = emptyStock();
@@ -290,6 +302,7 @@ export function advanceDay(s: State) {
   if (rand(s) < 0.5) spawnEvent(s, 1);
   if (rand(s) < 0.2) spawnEvent(s, 0);
   s.events = s.events.filter(e => e.end >= s.day - 1);
+  (s.history ??= []).push(score(s).total);
 }
 
 export const daysLeft = (s: State) => s.maxDays - s.day;
@@ -339,11 +352,18 @@ function rollEncounter(s: State, to: PortId): Encounter | null {
   const from = s.travel!.from;
   if (rand(s) >= tripRisk(s, to, from)) return null;
   const danger = (portDanger(s, from) + portDanger(s, to)) / 2;
-  const wPirate = (1.6 + danger * 12) * ((s.decoys ?? 0) ? 0.35 : 1), wStorm = 1.6, wCrate = 1.2, wTrader = 1;
-  let r = rand(s) * (wPirate + wStorm + wCrate + wTrader);
+  const wPirate = (1.6 + danger * 12) * ((s.decoys ?? 0) ? 0.35 : 1), wStorm = 1.4, wCrate = 1, wTrader = 0.9;
+  const wDerelict = 0.9, wDistress = 0.6, wRocks = 0.9;
+  let r = rand(s) * (wPirate + wStorm + wCrate + wTrader + wDerelict + wDistress + wRocks);
   const loaded = holdUsed(s) > 0 || s.cash > 200;
   if ((r -= wPirate) < 0) return loaded ? { kind: 'pirates', strength: Math.min(4, 1 + Math.floor(rand(s) * 2 + danger * 6 + s.day / 25)) } : null;
   if ((r -= wStorm) < 0) return holdUsed(s) > 0 ? { kind: 'storm' } : null;
+  if ((r -= wDerelict) < 0) {
+    const g = pick(s, GOODS.slice(2)).id;
+    return { kind: 'derelict', good: g, qty: Math.max(2, Math.round(randInt(s, 6, 14) * 90 / Math.max(90, GOOD[g].base))), cash: Math.round(randInt(s, 200, 600) * (1 + s.day / 15)) };
+  }
+  if ((r -= wDistress) < 0) return daysLeft(s) >= 1 ? { kind: 'distress', reward: Math.round(randInt(s, 350, 800) * (1 + s.day / 12)) } : null;
+  if ((r -= wRocks) < 0) return { kind: 'asteroids', ore: Math.round(randInt(s, 200, 500) * (1 + s.day / 15)) };
   if ((r -= wCrate) < 0) {
     const g = pick(s, GOODS.slice(0, 6)).id;
     const qty = Math.min(holdFree(s), randInt(s, 3, 10) * (g === 'crystal' ? 1 : g === 'parts' ? 2 : 4));
@@ -386,11 +406,32 @@ export function encounterChoices(s: State): Choice[] {
         { id: 'pass', label: 'No thanks', detail: 'Keep flying.' },
       ];
     }
+    case 'derelict':
+      return [
+        { id: 'board', label: 'Board it', detail: `Maybe ${e.qty} ${GOOD[e.good].name} and credits inside. Something might still be living in there…`, odds: boardOdds(s) },
+        { id: 'salvage', label: 'Salvage the hull', detail: 'Strip some scrap from the outside. Small but safe.' },
+        { id: 'leave', label: 'Leave it', detail: 'Creepy. Keep flying.' },
+      ];
+    case 'distress':
+      return [
+        { id: 'help', label: 'Tow them to safety', detail: `Costs 1 extra day. They promise a ${e.reward} credit reward.`, disabled: daysLeft(s) < 1 },
+        { id: 'ignore', label: 'Fly on', detail: 'Someone else will help… probably.' },
+      ];
+    case 'asteroids': {
+      const lossPct = Math.round(rockLoss(s) * 100);
+      return [
+        { id: 'thread', label: 'Thread the needle', detail: `Grab glowing ore worth about ${e.ore} credits. If you clip a rock, lose ${lossPct}% of your cargo. Engines help.`, odds: rockOdds(s) },
+        { id: 'around', label: 'Fly around', detail: 'Safe, but it costs 1 extra day.', disabled: daysLeft(s) < 1 },
+      ];
+    }
   }
 }
 
-export const fleeOdds = (s: State, str: number) => clamp(0.32 + 0.17 * s.engine - 0.06 * (str - 1), 0.1, 0.9);
-export const fightOdds = (s: State, str: number) => clamp(0.22 + 0.2 * s.shields - 0.07 * (str - 1), 0.08, 0.9);
+export const fleeOdds = (s: State, str: number) => clamp(0.32 + 0.17 * s.engine + 0.2 * level(s, 'afterburner') - 0.06 * (str - 1), 0.1, 0.92);
+export const fightOdds = (s: State, str: number) => clamp(0.22 + 0.2 * s.shields + 0.22 * level(s, 'turret') - 0.07 * (str - 1), 0.08, 0.92);
+export const boardOdds = (s: State) => clamp(0.6 + 0.08 * s.shields + 0.15 * level(s, 'scanner'), 0.1, 0.92);
+export const rockOdds = (s: State) => clamp(0.45 + 0.13 * s.engine + 0.18 * level(s, 'afterburner'), 0.1, 0.95);
+const rockLoss = (s: State) => holdUsed(s) ? 0.2 : 0;
 export const stormLoss = (s: State) => Math.max(0.03, 0.28 - 0.08 * s.shields);
 const payCash = (s: State) => Math.max(50, Math.round(s.cash * 0.2));
 function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b, v)); }
@@ -484,6 +525,52 @@ export function resolveEncounter(s: State, choice: string): Outcome {
       } else out = { good: true, title: 'No deal', text: 'The trader shrugs and drifts off.' };
       break;
     }
+    case 'derelict': {
+      if (choice === 'board') {
+        if (rand(s) < boardOdds(s)) {
+          const n = Math.min(e.qty, holdFree(s));
+          addCargo(s, e.good, n, 0);
+          s.cash += e.cash;
+          s.stats.salvaged = (s.stats.salvaged ?? 0) + 1;
+          out = { good: true, title: 'Treasure!', text: `The old ship is full of loot: ${n ? `${n} ${GOOD[e.good].name} and ` : ''}${e.cash} credits.` };
+        } else {
+          const fee = Math.min(s.cash, Math.round(120 + s.cash * 0.08));
+          s.cash -= fee;
+          out = { good: false, title: 'Space slugs!', text: `A nest of slimy space slugs chews through your wiring. Repairs cost ${fee} credits.` };
+        }
+      } else if (choice === 'salvage') {
+        const c = Math.round(e.cash * 0.3);
+        s.cash += c;
+        out = { good: true, title: 'Scrap collected', text: `You pull off some shiny panels and sell them for ${c} credits.` };
+      } else out = { good: true, title: 'Spooky', text: 'You leave the derelict drifting in the dark.' };
+      break;
+    }
+    case 'distress': {
+      if (choice === 'help') {
+        advanceDay(s);
+        if (s.travel) s.travel.days++;
+        s.cash += e.reward;
+        s.stats.helped = (s.stats.helped ?? 0) + 1;
+        out = { good: true, title: 'Hero of the lanes!', text: `You tow the stranded space taxi home. The grateful passengers pay you ${e.reward} credits.` };
+      } else out = { good: true, title: 'Flying on', text: 'You hope somebody else picks them up.' };
+      break;
+    }
+    case 'asteroids': {
+      if (choice === 'thread') {
+        if (rand(s) < rockOdds(s)) {
+          s.cash += e.ore;
+          out = { good: true, title: 'Nailed it!', text: `You zip between the rocks and scoop up ore worth ${e.ore} credits.` };
+        } else {
+          const lost = loseCargo(s, rockLoss(s));
+          out = { good: false, title: 'Bonk!', text: lost.length ? `A rock clips your hold and ${lost.join(', ')} spill into space.` : 'You clip a rock, but your empty hold had nothing to lose.' };
+        }
+      } else {
+        advanceDay(s);
+        if (s.travel) s.travel.days++;
+        out = { good: true, title: 'The long way', text: 'You fly around the field. One day later, safe and sound.' };
+      }
+      break;
+    }
   }
   s.encounter = null;
   return out;
@@ -494,6 +581,7 @@ export function arrive(s: State) {
   s.port = s.travel.to;
   s.travel = null;
   s.stats.trips++;
+  if (!(s.visited ??= []).includes(s.port)) s.visited.push(s.port);
   record(s);
 }
 
@@ -505,8 +593,19 @@ export function wait(s: State): boolean {
 }
 
 // ---------- Shipyard ----------
-export type UpgradeId = 'hold' | 'engine' | 'shields' | 'scanner' | 'decoys';
-const UP_COSTS: Record<UpgradeId, number[]> = { hold: HOLD_COSTS, engine: ENGINE_COSTS, shields: SHIELD_COSTS, scanner: SCANNER_COSTS, decoys: DECOY_COSTS };
+export type UpgradeId = 'hold' | 'engine' | 'shields' | 'scanner' | 'decoys' | 'turret' | 'afterburner' | 'computer';
+const UP_COSTS: Record<UpgradeId, number[]> = {
+  hold: HOLD_COSTS, engine: ENGINE_COSTS, shields: SHIELD_COSTS, scanner: SCANNER_COSTS, decoys: DECOY_COSTS,
+  turret: TURRET_COSTS, afterburner: AFTERBURNER_COSTS, computer: COMPUTER_COSTS,
+};
+/** The upgrade tree: some modules need another upgrade first. */
+export const UP_NEEDS: Partial<Record<UpgradeId, [UpgradeId, number]>> = {
+  turret: ['shields', 1], decoys: ['shields', 1], afterburner: ['engine', 2], computer: ['scanner', 1],
+};
+export function upgradeLocked(s: State, u: UpgradeId): [UpgradeId, number] | null {
+  const need = UP_NEEDS[u];
+  return need && level(s, need[0]) < need[1] ? need : null;
+}
 export const level = (s: State, u: UpgradeId) => s[u] ?? 0;
 export function upgradeCost(s: State, u: UpgradeId): number | null {
   const lvl = level(s, u), costs = UP_COSTS[u];
@@ -523,9 +622,31 @@ export function knownPrices(s: State, port: PortId): Seen | undefined {
   return s.seen[port];
 }
 
+/** Trade Computer: the best single haul to each port, using known prices. */
+export function bestTrades(s: State): Partial<Record<PortId, { good: GoodId | null; profit: number }>> {
+  const out: Partial<Record<PortId, { good: GoodId | null; profit: number }>> = {};
+  for (const p of PORTS) {
+    if (p.id === s.port) continue;
+    const k = knownPrices(s, p.id);
+    if (!k) continue;
+    // Selling what you already carry there, compared with selling it here.
+    let carry = 0;
+    for (const g of GOOD_IDS) if (s.cargo[g]) carry += quoteSell(s, g, s.cargo[g], p.id) - quoteSell(s, g, s.cargo[g]);
+    let best: { good: GoodId | null; profit: number } = { good: null, profit: carry };
+    for (const g of GOOD_IDS) {
+      const n = maxBuy(s, g);
+      if (!n) continue;
+      const gain = carry + quoteSell(s, g, n, p.id) - quoteBuy(s, g, n);
+      if (gain > best.profit) best = { good: g, profit: gain };
+    }
+    out[p.id] = best;
+  }
+  return out;
+}
+
 export function upgrade(s: State, u: UpgradeId): boolean {
   const c = upgradeCost(s, u);
-  if (c === null || c > s.cash || !PORT[s.port].shipyard || s.travel) return false;
+  if (c === null || c > s.cash || !PORT[s.port].shipyard || s.travel || upgradeLocked(s, u)) return false;
   s.cash -= c;
   s[u] = level(s, u) + 1;
   return true;
@@ -608,6 +729,22 @@ export function score(s: State): Score {
   }
   return { cash: s.cash, cargo, stored, debt: s.debt, total: s.cash + cargo + stored - s.debt };
 }
+export interface Badge { id: string; icon: string; name: string; desc: string; got: boolean }
+export function badges(s: State): Badge[] {
+  const lv = (u: UpgradeId) => level(s, u);
+  const total = (['hold', 'engine', 'shields', 'scanner', 'decoys', 'turret', 'afterburner', 'computer'] as UpgradeId[]).reduce((a, u) => a + lv(u), 0);
+  return [
+    { id: 'debt', icon: '🎖️', name: 'Debt Free', desc: 'Finish with no debt', got: s.debt === 0 },
+    { id: 'explorer', icon: '🧭', name: 'Explorer', desc: `Dock at all ${PORTS.length} ports`, got: (s.visited?.length ?? 0) >= PORTS.length },
+    { id: 'hunter', icon: '☠️', name: 'Pirate Hunter', desc: 'Beat 2 pirate ships', got: s.stats.piratesBeaten >= 2 },
+    { id: 'hero', icon: '🦸', name: 'Lane Hero', desc: 'Answer a distress call', got: (s.stats.helped ?? 0) >= 1 },
+    { id: 'salvage', icon: '🛸', name: 'Salvager', desc: 'Loot a derelict ship', got: (s.stats.salvaged ?? 0) >= 1 },
+    { id: 'deal', icon: '💰', name: 'Big Deal', desc: 'Make 5,000 profit in one sale', got: s.stats.bestSale >= 5000 },
+    { id: 'builder', icon: '🛠️', name: 'Master Builder', desc: 'Install 8 upgrade levels', got: total >= 8 },
+    { id: 'hold', icon: '📦', name: 'Mega Hold', desc: 'Max out the cargo hold', got: s.hold >= HOLD_LEVELS.length - 1 },
+  ];
+}
+
 export function finish(s: State): Score {
   const sc = score(s);
   s.over = true;

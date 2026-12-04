@@ -97,6 +97,9 @@ export const ENGINE_COSTS = [0, 2000, 5000, 11000];
 export const SHIELD_COSTS = [0, 1500, 4000, 9000];
 export const SCANNER_COSTS = [0, 3500];  // live prices for every port on the map
 export const DECOY_COSTS = [0, 4000];    // pirates find you far less often
+export const TURRET_COSTS = [0, 5000];   // needs Shields I: better fights
+export const AFTERBURNER_COSTS = [0, 6000]; // needs Engines II: better escapes and asteroid runs
+export const COMPUTER_COSTS = [0, 6000]; // needs Trade Scanner: best-trade hints on the map
 export const WAREHOUSE_COST = 2500;
 export const WAREHOUSE_SPACE = 60;
 

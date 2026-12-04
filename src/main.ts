@@ -44,10 +44,28 @@ function planet(p: PortId, size = 96) {
   return `<div class="planet ${PORT[p].ring ? 'ringed' : ''}" style="--s:${size}px;--a:${c[0]};--b:${c[1]};--c:${c[2]}"><i></i></div>`;
 }
 
+let shipN = 0;
+/** The player's ship, drawn in SVG: sleek hull, neon fins, flickering engine flame. Points right. */
+function shipSvg(cls = '') {
+  const n = ++shipN;
+  return `<svg class="shipsvg ${cls}" viewBox="0 0 120 60" aria-hidden="true">
+    <defs>
+      <linearGradient id="hl${n}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f7ff"/><stop offset=".55" stop-color="#aab4dc"/><stop offset="1" stop-color="#4c5487"/></linearGradient>
+      <linearGradient id="fl${n}" x1="1" x2="0"><stop offset="0" stop-color="#fff"/><stop offset=".3" stop-color="#4de1ff"/><stop offset="1" stop-color="#9b5cff" stop-opacity="0"/></linearGradient>
+    </defs>
+    <path class="flame" d="M31 23 L0 30 L31 37 Z" fill="url(#fl${n})"/>
+    <path d="M44 15 L58 2 L72 16 Z M44 45 L58 58 L72 44 Z" fill="#ff4fd8"/>
+    <path d="M28 18 L70 14 Q108 21 117 30 Q108 39 70 46 L28 42 L34 30 Z" fill="url(#hl${n})"/>
+    <rect x="40" y="27" width="28" height="6" rx="3" fill="#2a2f5a"/>
+    <path d="M82 23.5 Q97 25.5 104 30 Q97 34.5 82 36.5 Z" fill="#4de1ff"/>
+    <path d="M86 25.5 Q94 27 98 29" stroke="#fff" stroke-width="1.6" fill="none" opacity=".8" stroke-linecap="round"/>
+  </svg>`;
+}
+
 // ---------- Toasts ----------
 function toast(html: string, kind: 'good' | 'bad' | '' = '') {
   const t = document.createElement('div');
-  t.className = `toast ${kind}`;
+  t.className = `toast ${kind ? `t-${kind}` : ""}`;
   t.innerHTML = html;
   $('#toasts').appendChild(t);
   setTimeout(() => t.classList.add('out'), 2200);
@@ -99,7 +117,7 @@ function showTitle() {
   const best = (m: ModeId) => sc[m]?.[0]?.score;
   app.innerHTML = `
   <section class="title">
-    <div class="title-art">${planet('glitter', 150)}<div class="ship-icon">🚀</div></div>
+    <div class="title-art">${planet('glitter', 150)}<div class="ship-icon">${shipSvg()}</div></div>
     <h1 class="logo">Space Cargo <span>Trader</span></h1>
     <p class="tag">Buy low. Fly fast. Sell high. Get rich before the days run out.</p>
     ${saved ? `<button class="btn primary big" id="continue">Continue · Day ${saved.day}/${saved.maxDays}</button>` : ''}
@@ -358,6 +376,7 @@ function showMap(initial?: PortId) {
   const others = PORTS.filter(p => p.id !== s.port);
   const draw = () => {
     const here = PORT[s.port];
+    const hints = E.level(s, 'computer') ? E.bestTrades(s) : null;
     const svg = `<svg viewBox="-8 -6 116 112" class="starmap" role="img" aria-label="Star map">
       <defs>${PORTS.map(p => `<radialGradient id="pg-${p.id}" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="${p.colors[0]}"/><stop offset=".55" stop-color="${p.colors[1]}"/><stop offset="1" stop-color="${p.colors[2]}"/></radialGradient>`).join('')}</defs>
       ${others.map(p => {
@@ -372,6 +391,7 @@ function showMap(initial?: PortId) {
         ${p.ring ? `<ellipse cx="${p.x}" cy="${p.y}" rx="8" ry="2.2" class="ring"/>` : ''}
         <text x="${p.x}" y="${p.y + (p.y > 85 || (p.id === s.port && p.y > 12) ? -9 : 11)}" class="pname">${p.id === s.port ? '📍 ' : ''}${p.name}</text>
         ${p.id !== s.port ? `<text x="${p.x + 6}" y="${p.y - 5}" class="pnum">${others.indexOf(p) + 1}</text>` : ''}
+        ${hints && hints[p.id] && hints[p.id]!.profit > 0 ? `<g class="hint"><rect x="${p.x - 7.5}" y="${p.y + (p.y > 85 ? -21 : 13)}" width="15" height="5.6" rx="2.8"/><text x="${p.x}" y="${p.y + (p.y > 85 ? -16.9 : 17.1)}">+${short(hints[p.id]!.profit)}</text></g>` : ''}
       </g>`).join('')}
     </svg>`;
     let panel = '<p class="dim center">Tap a port on the map (or press its number) to see what it pays.</p>';
@@ -382,6 +402,7 @@ function showMap(initial?: PortId) {
       panel = `
         <div class="dest-head">${planet(target, 52)}<div><h3>${t.name}</h3>
           <p class="dim">${d} day${d > 1 ? 's' : ''} · arrive day ${s.day + d} · pirates <b class="risk-${risk}">${risk}</b>${t.shipyard ? ' · 🛠️' : ''}${t.bank ? ' · 🏦' : ''}</p></div></div>
+        ${hints && hints[target] ? `<p class="advice">🧠 ${hints[target]!.profit > 0 ? `Best haul: ${hints[target]!.good ? `buy ${GOOD[hints[target]!.good!].emoji} ${GOOD[hints[target]!.good!].name} here` : 'sell your cargo there'} for about <b class="pos">+${fmt(hints[target]!.profit)}</b>` : 'No profitable haul to here right now.'}</p>` : ''}
         <button class="btn primary big" id="launch" data-autofocus ${ok ? '' : 'disabled'}>${ok ? `Launch to ${t.name} 🚀` : 'Not enough days left'}</button>
         ${evs.length ? `<div class="dest-news">${evs.slice(0, 2).map(n => `<span class="${n.status}">${n.status === 'rumor' ? `Rumor (in ${n.days}d)` : 'Now'}: ${esc(n.text)}</span>`).join('')}</div>` : ''}
         <table class="cmp"><thead><tr><th>Good</th><th>Buy here</th><th>Sells there</th><th></th></tr></thead><tbody>
@@ -428,7 +449,7 @@ function launch(to: PortId) {
   const days = s.travel!.days;
   const ov = $('#travel');
   ov.innerHTML = `<div class="trip">
-    <div class="trip-ends">${planet(from, 54)}<div class="lane"><div class="ship">🚀</div></div>${planet(to, 54)}</div>
+    <div class="trip-ends">${planet(from, 54)}<div class="lane"><div class="ship">${shipSvg()}</div></div>${planet(to, 54)}</div>
     <p class="trip-names"><span>${PORT[from].name}</span><span>${PORT[to].name}</span></p>
     <h2 id="tday">Day ${startDay}</h2></div>`;
   ov.classList.add('show');
@@ -452,7 +473,7 @@ function resumeTrip() {
   if (!s.travel) return;
   const ov = $('#travel');
   ov.innerHTML = `<div class="trip">
-    <div class="trip-ends">${planet(s.travel.from, 54)}<div class="lane"><div class="ship" style="left:55%">🚀</div></div>${planet(s.travel.to, 54)}</div>
+    <div class="trip-ends">${planet(s.travel.from, 54)}<div class="lane"><div class="ship" style="left:55%">${shipSvg()}</div></div>${planet(s.travel.to, 54)}</div>
     <p class="trip-names"><span>${PORT[s.travel.from].name}</span><span>${PORT[s.travel.to].name}</span></p>
     <h2 id="tday">Day ${s.day}</h2></div>`;
   ov.classList.add('show');
@@ -475,17 +496,23 @@ const ENC_ART: Record<E.Encounter['kind'], [string, string, string]> = {
   storm: ['🌩️', 'Ion storm ahead!', 'A crackling purple storm blocks the space lane. It could shake crates loose.'],
   crate: ['📦', 'Floating crate!', 'Somebody lost some cargo out here. Finders keepers!'],
   trader: ['🛸', 'Wandering trader', 'A tiny saucer pulls up beside you. "Psst. Want a bargain?"'],
+  derelict: ['🛰️', 'Derelict ship', 'An old cargo ship drifts in the dark, lights flickering. Nobody answers your hails.'],
+  distress: ['🆘', 'Distress call!', 'A space taxi full of tourists ran out of fuel. "Can anybody hear us? Please help!"'],
+  asteroids: ['☄️', 'Asteroid field', 'Tumbling rocks block the lane. Some of them glow with valuable ore…'],
 };
 function showEncounter() {
   const s = S!, e = s.encounter!;
   const [icon, title, text] = ENC_ART[e.kind];
-  sfx(e.kind === 'pirates' || e.kind === 'storm' ? 'alarm' : 'good');
-  const extra = e.kind === 'pirates' ? `<p class="dim">Pirate strength ${'💀'.repeat(e.strength)}</p>${s.engine + s.shields < 2 ? '<p class="tip">Tip: paying is the safe choice. Engine and shield upgrades at a shipyard boost your odds of escaping or winning.</p>' : ''}` : e.kind === 'trader' ? `<p class="dim">Selling ${e.qty} ${GOOD[e.good].emoji} ${GOOD[e.good].name}</p>` : '';
+  const scary = e.kind === 'pirates' || e.kind === 'storm' || e.kind === 'asteroids';
+  sfx(scary ? 'alarm' : 'good');
+  const extra = e.kind === 'pirates' ? `<p class="dim">Pirate strength ${'💀'.repeat(e.strength)}</p>${s.engine + s.shields < 2 ? '<p class="tip">Tip: paying is the safe choice. Engine and shield upgrades at a shipyard boost your odds of escaping or winning.</p>' : ''}` : e.kind === 'trader' ? `<p class="dim">Selling ${e.qty} ${GOOD[e.good].emoji} ${GOOD[e.good].name}</p>`
+    : e.kind === 'derelict' && !E.level(s, 'scanner') ? '<p class="tip">Shields and a Trade Scanner make boarding safer.</p>'
+    : e.kind === 'asteroids' && !s.engine ? '<p class="tip">Better engines and an Afterburner make the run safer.</p>' : '';
   const choices = E.encounterChoices(s);
-  openModal(`<div class="enc ${e.kind}"><div class="enc-icon">${icon}</div><h2>${title}</h2><p>${text}</p>${extra}
+  openModal(`<div class="enc ${e.kind}"><div class="enc-icon"><span>${icon}</span></div><h2>${title}</h2><p>${text}</p>${extra}
     <div class="choices">${choices.map((c, i) => `<button class="choice" data-c="${c.id}" ${c.disabled ? 'disabled' : ''} ${i === 0 ? 'data-autofocus' : ''}>
       <kbd>${i + 1}</kbd><b>${c.label}</b>${c.odds !== undefined ? `<span class="odds">${Math.round(c.odds * 100)}% chance</span>` : ''}<small>${c.detail}</small></button>`).join('')}</div></div>`,
-  { dismissable: false, cls: 'encm', keys: ev => {
+  { dismissable: false, cls: `encm ${e.kind === 'pirates' ? 'shake' : ''}`, keys: ev => {
     const n = parseInt(ev.key, 10);
     if (n >= 1 && n <= choices.length && !choices[n - 1].disabled) { choose(choices[n - 1].id); return true; }
     return true;
@@ -495,9 +522,9 @@ function showEncounter() {
     const out = E.resolveEncounter(s, id);
     save();
     sfx(out.good ? 'good' : 'bad');
-    openModal(`<div class="enc"><div class="enc-icon">${out.good ? '✨' : '💥'}</div><h2>${out.title}</h2><p>${esc(out.text)}</p>
+    openModal(`<div class="enc ${out.good ? 'win' : 'lose'}"><div class="enc-icon"><span>${out.good ? '✨' : '💥'}</span></div><h2>${out.title}</h2><p>${esc(out.text)}</p>
       <button class="btn primary big" id="onward" data-autofocus>Continue to ${PORT[s.travel!.to].name}</button></div>`,
-    { dismissable: false, keys: ev => { if (ev.key === 'Enter' || ev.key === ' ') { go(); return true; } return true; } });
+    { dismissable: false, cls: out.good ? '' : 'shake', keys: ev => { if (ev.key === 'Enter' || ev.key === ' ') { go(); return true; } return true; } });
     let done = false;
     function go() {
       if (done) return; done = true;
@@ -529,26 +556,38 @@ function showShipyard() {
       <button class="btn primary" data-close data-autofocus>OK</button>`);
     return;
   }
-  const cards: { id: E.UpgradeId; icon: string; name: string; now: string; next: string }[] = [
-    { id: 'hold', icon: '📦', name: 'Cargo Hold', now: `${HOLD_LEVELS[s.hold]} crates`, next: s.hold + 1 < HOLD_LEVELS.length ? `${HOLD_LEVELS[s.hold + 1]} crates` : '' },
-    { id: 'engine', icon: '🔥', name: 'Engines', now: `${Math.round((1 - ENGINE_LEVELS[s.engine]) * 100)}% faster trips`, next: s.engine + 1 < ENGINE_LEVELS.length ? `${Math.round((1 - ENGINE_LEVELS[s.engine + 1]) * 100)}% faster, better escapes` : '' },
-    { id: 'shields', icon: '🛡️', name: 'Shields', now: `Level ${s.shields}`, next: s.shields < 3 ? `Level ${s.shields + 1}: win more fights, lose less in storms` : '' },
-    { id: 'scanner', icon: '📡', name: 'Trade Scanner', now: E.level(s, 'scanner') ? 'Live prices for every port' : 'Not installed', next: E.level(s, 'scanner') ? '' : 'See live prices for every port on the map' },
-    { id: 'decoys', icon: '🎈', name: 'Decoy Balloons', now: E.level(s, 'decoys') ? 'Pirates chase your decoys' : 'Not installed', next: E.level(s, 'decoys') ? '' : 'Pirates find you about 3× less often' },
+  const has = (u: E.UpgradeId) => E.level(s, u) > 0;
+  const info: Record<E.UpgradeId, { icon: string; name: string; now: string; next: string }> = {
+    hold: { icon: '📦', name: 'Cargo Hold', now: `${HOLD_LEVELS[s.hold]} crates`, next: s.hold + 1 < HOLD_LEVELS.length ? `${HOLD_LEVELS[s.hold + 1]} crates` : '' },
+    engine: { icon: '🔥', name: 'Engines', now: `${Math.round((1 - ENGINE_LEVELS[s.engine]) * 100)}% faster trips`, next: s.engine + 1 < ENGINE_LEVELS.length ? `${Math.round((1 - ENGINE_LEVELS[s.engine + 1]) * 100)}% faster, better escapes` : '' },
+    afterburner: { icon: '☄️', name: 'Afterburner', now: has('afterburner') ? 'Escapes and asteroid runs +20%' : 'Not installed', next: has('afterburner') ? '' : 'Escape pirates and dodge asteroids far more often' },
+    shields: { icon: '🛡️', name: 'Shields', now: `Level ${s.shields}`, next: s.shields < 3 ? `Level ${s.shields + 1}: win more fights, lose less in storms` : '' },
+    turret: { icon: '🔫', name: 'Laser Turret', now: has('turret') ? 'Fights +22%' : 'Not installed', next: has('turret') ? '' : 'Win far more pirate fights (and their loot)' },
+    decoys: { icon: '🎈', name: 'Decoy Balloons', now: has('decoys') ? 'Pirates chase your decoys' : 'Not installed', next: has('decoys') ? '' : 'Pirates find you about 3× less often' },
+    scanner: { icon: '📡', name: 'Trade Scanner', now: has('scanner') ? 'Live prices for every port' : 'Not installed', next: has('scanner') ? '' : 'See live prices for every port on the map' },
+    computer: { icon: '🧠', name: 'Trade Computer', now: has('computer') ? 'Best haul shown on the map' : 'Not installed', next: has('computer') ? '' : 'The map shows the most profitable trip to each port' },
+  };
+  const branches: [string, E.UpgradeId[]][] = [
+    ['Cargo', ['hold']], ['Propulsion', ['engine', 'afterburner']], ['Defense', ['shields', 'turret', 'decoys']], ['Tech', ['scanner', 'computer']],
   ];
-  openModal(`<h2>🛠️ ${p.name} Shipyard</h2><p class="tag">You have ${cr(s.cash)}.</p>
-    <div class="upgrades">${cards.map((c, i) => {
-      const cost = E.upgradeCost(s, c.id), max = E.upgradeMax(c.id), lvl = E.level(s, c.id);
-      return `<div class="upg"><div class="upg-icon">${c.icon}</div><div class="upg-info"><b>${c.name}</b>
-        <div class="pips">${Array.from({ length: max }, (_, k) => `<i class="${k < lvl ? 'on' : ''}"></i>`).join('')}</div>
-        <small>Now: ${c.now}${c.next ? `<br>Next: ${c.next}` : ''}</small></div>
-        ${cost === null ? '<span class="maxed">MAX</span>' : `<button class="btn ${cost <= s.cash ? 'primary' : ''} small" data-u="${c.id}" ${cost <= s.cash ? '' : 'disabled'}><kbd>${i + 1}</kbd>${cr(cost)}</button>`}</div>`;
-    }).join('')}</div>
+  const order = branches.flatMap(b => b[1]);
+  const node = (u: E.UpgradeId, child: boolean) => {
+    const c = info[u], cost = E.upgradeCost(s, u), max = E.upgradeMax(u), lvl = E.level(s, u), lock = E.upgradeLocked(s, u);
+    const needName = lock ? `${info[lock[0]].name}${lock[1] > 1 ? ` ${'I'.repeat(lock[1])}` : ''}` : '';
+    const action = cost === null ? '<span class="maxed">MAX</span>'
+      : lock ? `<span class="locked">🔒 Needs ${needName}</span>`
+      : `<button class="btn ${cost <= s.cash ? 'primary' : ''} small" data-u="${u}" ${cost <= s.cash ? '' : 'disabled'}><kbd>${order.indexOf(u) + 1}</kbd>${cr(cost)}</button>`;
+    return `<div class="upg ${child ? 'child' : ''} ${lock ? 'is-locked' : ''} ${cost === null ? 'is-max' : ''}"><div class="upg-icon">${c.icon}</div><div class="upg-info"><b>${c.name}</b>
+      <div class="pips">${Array.from({ length: max }, (_, k) => `<i class="${k < lvl ? 'on' : ''}"></i>`).join('')}</div>
+      <small>${lvl ? `Now: ${c.now}` : ''}${c.next ? `${lvl ? '<br>' : ''}${lvl ? 'Next: ' : ''}${c.next}` : ''}</small></div>${action}</div>`;
+  };
+  openModal(`<h2>🛠️ ${p.name} Shipyard</h2><p class="tag">You have ${cr(s.cash)}. Some modules unlock after a base upgrade.</p>
+    <div class="tree">${branches.map(([name, ids]) => `<section class="branch"><h3>${name}</h3>${ids.map((u, i) => node(u, i > 0)).join('')}</section>`).join('')}</div>
     <button class="btn ghost" data-close data-autofocus>Done</button>`,
-  { keys: e => { const n = parseInt(e.key, 10); if (n >= 1 && n <= cards.length) { buyUp(cards[n - 1].id); return true; } } });
+  { cls: 'yard', keys: e => { const n = parseInt(e.key, 10); if (n >= 1 && n <= order.length) { buyUp(order[n - 1]); return true; } } });
   document.querySelectorAll<HTMLElement>('[data-u]').forEach(b => b.onclick = () => buyUp(b.dataset.u as E.UpgradeId));
   function buyUp(id: E.UpgradeId) {
-    if (E.upgrade(s, id)) { sfx('upgrade'); render(); showShipyard(); toast('Upgrade installed! ✨', 'good'); }
+    if (E.upgrade(s, id)) { sfx('upgrade'); render(); showShipyard(); toast(`${info[id].icon} ${info[id].name} installed!`, 'good'); }
     else sfx('error');
   }
 }
@@ -653,7 +692,9 @@ function endRun() {
   all[s.mode] = list.slice(0, 5);
   writeJSON(SCORE_KEY, all);
   sfx('end');
+  $('#toasts').innerHTML = '';
   const best = place === 0;
+  const bdg = E.badges(s);
   openModal(`<div class="end">
     <small class="eyebrow">${MODES[s.mode].name} · ${s.maxDays} days</small>
     <h2>${best ? '🏆 New high score!' : sc.total > 0 ? 'Run complete!' : 'Ouch! In the red'}</h2>
@@ -667,13 +708,37 @@ function endRun() {
       ${sc.stored ? `<div><span>Storage sold</span><b>+${fmt(sc.stored)}</b></div>` : ''}
       ${sc.debt ? `<div><span>Debt</span><b class="neg">−${fmt(sc.debt)}</b></div>` : ''}
     </div>
-    <div class="statline"><span>🚀 ${s.stats.trips} trip${s.stats.trips === 1 ? '' : 's'}</span><span>📦 ${fmt(s.stats.sold)} sold</span><span>☠️ ${s.stats.piratesBeaten} pirate${s.stats.piratesBeaten === 1 ? '' : 's'} beaten</span></div>
+    ${worthChart(s, sc.total)}
+    <div class="statline"><span>🚀 ${s.stats.trips} trip${s.stats.trips === 1 ? '' : 's'}</span><span>📦 ${fmt(s.stats.sold)} sold</span><span>☠️ ${s.stats.piratesBeaten} pirate${s.stats.piratesBeaten === 1 ? '' : 's'} beaten</span><span>🧭 ${s.visited?.length ?? 1}/${PORTS.length} ports</span></div>
+    <h3 class="bhead">Badges ${bdg.filter(b => b.got).length}/${bdg.length}</h3>
+    <div class="badges">${bdg.map(b => `<div class="badge-c ${b.got ? 'got' : ''}" title="${esc(b.desc)}"><span>${b.icon}</span><b>${b.name}</b><small>${b.desc}</small></div>`).join('')}</div>
     ${place >= 0 && place < 5 ? `<p class="dim">#${place + 1} on your ${MODES[s.mode].name} board.</p>` : sc.total <= 0 ? '<p class="dim">Scores below zero don\'t go on the board. Tip: buy cheap goods first and keep some credits spare.</p>' : ''}
     <div class="stack"><button class="btn primary big" id="again" data-autofocus>Play again</button><button class="btn ghost" id="totitle">Title screen</button></div>
   </div>`, { dismissable: false, cls: 'endm', keys: e => { if (e.key === 'Enter') { startRun(s.mode); return true; } return true; } });
   $('#again').onclick = () => startRun(s.mode);
   $('#totitle').onclick = () => { sfx('click'); showTitle(); };
   if (best) confetti();
+}
+
+/** Net worth day by day, with the star goals as dashed lines. */
+function worthChart(s: E.State, final: number) {
+  const pts = [...(s.history ?? []), final];
+  if (pts.length < 2) return '';
+  const goals = GOALS[s.mode];
+  const top = Math.max(...pts, goals.find(g => g > Math.max(...pts)) ?? 0) * 1.08 || 1;
+  const bot = Math.min(0, ...pts);
+  const W = 300, H = 96;
+  const x = (i: number) => (i / (pts.length - 1)) * W, y = (v: number) => H - ((v - bot) / (top - bot)) * H;
+  const line = pts.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  return `<div class="chart"><div class="chart-head"><small>Net worth by day</small><small>Day 1 → ${s.day}</small></div>
+    <svg viewBox="-2 -4 ${W + 4} ${H + 8}" preserveAspectRatio="none" aria-label="Net worth chart">
+      <defs><linearGradient id="cf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9b5cff" stop-opacity=".45"/><stop offset="1" stop-color="#9b5cff" stop-opacity="0"/></linearGradient>
+      <linearGradient id="cl" x1="0" x2="1"><stop offset="0" stop-color="#4de1ff"/><stop offset=".6" stop-color="#9b5cff"/><stop offset="1" stop-color="#ff4fd8"/></linearGradient></defs>
+      ${goals.filter(g => g < top).map(g => `<line x1="0" x2="${W}" y1="${y(g)}" y2="${y(g)}" class="goal-l"/><text x="${W - 2}" y="${y(g) - 2}" class="goal-t">★ ${short(g)}</text>`).join('')}
+      ${bot < 0 ? `<line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" class="zero-l"/>` : ''}
+      <polygon points="0,${H} ${line} ${W},${H}" fill="url(#cf)"/>
+      <polyline points="${line}" fill="none" stroke="url(#cl)" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+    </svg></div>`;
 }
 
 function confetti() {

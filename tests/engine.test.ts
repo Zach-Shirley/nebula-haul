@@ -163,6 +163,8 @@ describe('v1.1 additions', () => {
     expect(E.knownPrices(s, 'halo')!.day).toBe(s.day);
     expect(E.knownPrices(s, 'halo')!.sell.ice).toBe(E.sellPrice(s, 'ice', 'halo'));
     expect(E.upgrade(s, 'scanner')).toBe(false);
+    expect(E.upgrade(s, 'decoys')).toBe(false); // needs Shields I
+    E.upgrade(s, 'shields');
     expect(E.upgrade(s, 'decoys')).toBe(true);
     expect(E.upgradeCost(s, 'decoys')).toBeNull();
   });
@@ -190,6 +192,45 @@ describe('v1.1 additions', () => {
     expect(s.seen.halo).toBeTruthy();
     E.advanceDay(s);
     expect(Number.isFinite(E.refPrice(s, 'zap', 'maps'))).toBe(true);
+  });
+});
+
+describe('v1.2 additions', () => {
+  it('the upgrade tree locks modules behind base upgrades', () => {
+    const s = E.newGame('classic', 12);
+    s.cash = 100000;
+    expect(E.upgradeLocked(s, 'turret')).toEqual(['shields', 1]);
+    expect(E.upgrade(s, 'turret')).toBe(false);
+    E.upgrade(s, 'shields');
+    expect(E.upgrade(s, 'turret')).toBe(true);
+    expect(E.upgrade(s, 'afterburner')).toBe(false);
+    E.upgrade(s, 'engine'); E.upgrade(s, 'engine');
+    expect(E.upgrade(s, 'afterburner')).toBe(true);
+    expect(E.upgrade(s, 'computer')).toBe(false);
+    E.upgrade(s, 'scanner');
+    expect(E.upgrade(s, 'computer')).toBe(true);
+    expect(E.fightOdds(s, 2)).toBeGreaterThan(E.fightOdds({ ...s, turret: 0 } as E.State, 2));
+  });
+
+  it('trade computer finds a profitable haul from Mossmoon', () => {
+    const s = E.newGame('classic', 13);
+    s.port = 'moss'; s.scanner = 1; s.computer = 1; s.events = [];
+    const t = E.bestTrades(s);
+    expect(Object.keys(t).length).toBe(7);
+    const best = Math.max(...Object.values(t).map(v => v!.profit));
+    expect(best).toBeGreaterThan(0);
+  });
+
+  it('history, visits and badges are tracked', () => {
+    const s = E.newGame('quick', 14);
+    E.depart(s, 'moss');
+    while (s.encounter) E.resolveEncounter(s, E.encounterChoices(s).filter(c => !c.disabled).slice(-1)[0].id);
+    E.arrive(s);
+    expect(s.visited).toContain('moss');
+    expect(s.history!.length).toBe(s.day);
+    const b = E.badges(s);
+    expect(b.length).toBe(8);
+    expect(b.find(x => x.id === 'explorer')!.got).toBe(false);
   });
 });
 
@@ -226,7 +267,7 @@ describe('travel', () => {
       E.arrive(s);
       expect(s.port).toBe(to);
     }
-    expect([...seen].sort()).toEqual(['crate', 'pirates', 'storm', 'trader']);
+    expect([...seen].sort()).toEqual(['asteroids', 'crate', 'derelict', 'distress', 'pirates', 'storm', 'trader']);
   });
 });
 
