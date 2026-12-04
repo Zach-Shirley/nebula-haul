@@ -234,6 +234,23 @@ describe('v1.2 additions', () => {
   });
 });
 
+describe('early grace', () => {
+  it('pirates are rarer and weaker in the first days', () => {
+    let early = 0, late = 0, maxStr = 0;
+    for (let seed = 1; seed < 600; seed++) {
+      for (const day of [1, 12]) {
+        const s = E.newGame('classic', seed);
+        s.day = day; s.events = [];
+        E.buy(s, 'ice', 10);
+        const enc = E.depart(s, 'rust');
+        if (enc?.kind === 'pirates') { if (day === 1) { early++; maxStr = Math.max(maxStr, enc.strength); } else late++; }
+      }
+    }
+    expect(early).toBeLessThan(late * 0.75);
+    expect(maxStr).toBeLessThanOrEqual(2);
+  });
+});
+
 describe('travel', () => {
   it('trips take days and cannot run past the end', () => {
     const s = E.newGame('quick', 4);

@@ -352,11 +352,13 @@ function rollEncounter(s: State, to: PortId): Encounter | null {
   const from = s.travel!.from;
   if (rand(s) >= tripRisk(s, to, from)) return null;
   const danger = (portDanger(s, from) + portDanger(s, to)) / 2;
-  const wPirate = (1.6 + danger * 12) * ((s.decoys ?? 0) ? 0.35 : 1), wStorm = 1.4, wCrate = 1, wTrader = 0.9;
+  // Early grace: pirates are rarer in the first days, while the ship has no upgrades.
+  const early = s.day <= 6 ? 0.5 : 1;
+  const wPirate = (1.6 + danger * 12) * ((s.decoys ?? 0) ? 0.35 : 1) * early, wStorm = 1.4, wCrate = 1, wTrader = 0.9;
   const wDerelict = 0.9, wDistress = 0.6, wRocks = 0.9;
   let r = rand(s) * (wPirate + wStorm + wCrate + wTrader + wDerelict + wDistress + wRocks);
   const loaded = holdUsed(s) > 0 || s.cash > 200;
-  if ((r -= wPirate) < 0) return loaded ? { kind: 'pirates', strength: Math.min(4, 1 + Math.floor(rand(s) * 2 + danger * 6 + s.day / 25)) } : null;
+  if ((r -= wPirate) < 0) return loaded ? { kind: 'pirates', strength: Math.min(s.day <= 6 ? 2 : 4, 1 + Math.floor(rand(s) * 2 + danger * 6 + s.day / 25)) } : null;
   if ((r -= wStorm) < 0) return holdUsed(s) > 0 ? { kind: 'storm' } : null;
   if ((r -= wDerelict) < 0) {
     const g = pick(s, GOODS.slice(2)).id;
@@ -428,7 +430,7 @@ export function encounterChoices(s: State): Choice[] {
 }
 
 export const fleeOdds = (s: State, str: number) => clamp(0.32 + 0.17 * s.engine + 0.2 * level(s, 'afterburner') - 0.06 * (str - 1), 0.1, 0.92);
-export const fightOdds = (s: State, str: number) => clamp(0.22 + 0.2 * s.shields + 0.22 * level(s, 'turret') - 0.07 * (str - 1), 0.08, 0.92);
+export const fightOdds = (s: State, str: number) => clamp(0.27 + 0.2 * s.shields + 0.22 * level(s, 'turret') - 0.07 * (str - 1), 0.15, 0.92);
 export const boardOdds = (s: State) => clamp(0.6 + 0.08 * s.shields + 0.15 * level(s, 'scanner'), 0.1, 0.92);
 export const rockOdds = (s: State) => clamp(0.45 + 0.13 * s.engine + 0.18 * level(s, 'afterburner'), 0.1, 0.95);
 const rockLoss = (s: State) => holdUsed(s) ? 0.2 : 0;
