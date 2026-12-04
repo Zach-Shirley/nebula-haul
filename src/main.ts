@@ -5,14 +5,14 @@ import './style.css';
 import * as E from './engine';
 import {
   GOODS, GOOD, PORTS, PORT, MODES, HOLD_LEVELS, ENGINE_LEVELS, WAREHOUSE_COST, WAREHOUSE_SPACE, INTEREST,
-  rankFor, type GoodId, type PortId, type ModeId,
+  GOALS, starsFor, rankFor, type GoodId, type PortId, type ModeId,
 } from './data';
 import { unlock, sfx, setMusic, setSfx } from './audio';
 import { startStars } from './stars';
 
 // ---------- Storage ----------
 const SAVE_KEY = 'nebula-haul:save:v1', SCORE_KEY = 'nebula-haul:scores:v1', SET_KEY = 'nebula-haul:settings:v1';
-interface ScoreRow { score: number; rank: string; date: string }
+interface ScoreRow { score: number; rank: string; date: string; stars?: number }
 const settings = { music: true, sfx: true, seenHow: false, ...readJSON<Record<string, boolean>>(SET_KEY, {}) };
 function readJSON<T>(k: string, d: T): T { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) as T : d; } catch { return d; } }
 function writeJSON(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full or blocked */ } }
@@ -23,13 +23,16 @@ let S: E.State | null = null;
 function save() { if (S && !S.over) writeJSON(SAVE_KEY, S); }
 function loadSave(): E.State | null {
   const s = readJSON<E.State | null>(SAVE_KEY, null);
-  return s && s.v === 1 && !s.over ? s : null;
+  return s && s.v === 1 && !s.over ? E.migrate(s) : null;
 }
+const starStr = (n: number) => '★'.repeat(n) + '☆'.repeat(3 - n);
 const scores = () => readJSON<Record<string, ScoreRow[]>>(SCORE_KEY, {});
 
 // ---------- Helpers ----------
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
+const short = (n: number) => Math.abs(n) >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : Math.abs(n) >= 1e4 ? `${(n / 1e3).toFixed(1)}k` : fmt(n);
+const crs = (n: number) => `<span class="cr">◈</span>${short(n)}`;
 const cr = (n: number) => `<span class="cr">◈</span>${fmt(n)}`;
 const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
@@ -104,7 +107,7 @@ function showTitle() {
       ${(Object.keys(MODES) as ModeId[]).map((m, i) => `
         <button class="mode ${!saved && m === 'classic' ? 'primary' : ''}" data-mode="${m}">
           <b>${MODES[m].name}</b><small>${MODES[m].blurb}</small>
-          <em>${best(m) !== undefined ? `Best ${cr(best(m)!)}` : 'No score yet'}</em>
+          <em>${best(m) !== undefined ? `Best ${cr(best(m)!)} <span class="stars sm">${starStr(starsFor(m, best(m)!))}</span>` : `★ goal ${fmt(GOALS[m][0])}`}</em>
           <kbd>${i + 1}</kbd>
         </button>`).join('')}
     </div>
@@ -147,8 +150,9 @@ function showHow() {
       <li><b>Buy low, sell high.</b> Every port makes some goods cheap and pays a lot for others. Buy where it's cheap, fly to where it's pricey, and sell.</li>
       <li><b>Watch the news.</b> Shortages make prices shoot up. Rumors tell you what's coming in a day or two.</li>
       <li><b>Prices react to you.</b> Buying lots pushes a price up; selling lots pushes it down. It settles back over a few days.</li>
-      <li><b>Flying takes days.</b> Pirates and storms can strike on the way. Upgrade your <b>cargo hold</b>, <b>engines</b> and <b>shields</b> at a shipyard.</li>
+      <li><b>Flying takes days.</b> Pirates and storms can strike on the way. Upgrade your <b>cargo hold</b>, <b>engines</b>, <b>shields</b>, a <b>Trade Scanner</b> and <b>Decoy Balloons</b> at a shipyard. Watch for pirate raids and patrols in the news.</li>
       <li><b>Your loan grows 3% every day.</b> Pay it off at a bank when you can.</li>
+      <li><b>Earn stars.</b> Each run length has three goals. Hit them for ★★★.</li>
       <li><b>Score</b> = your credits + cargo and stored goods (sold for you at the end) − debt.</li>
     </ul>
     <p class="keys">Keys: ↑↓ pick a good · B buy · S sell · T travel · W wait · Y shipyard · L bank · H storage · Esc menu</p>
@@ -161,7 +165,7 @@ function showScores() {
   openModal(`<h2>High scores</h2>
     <div class="hs-grid">${(Object.keys(MODES) as ModeId[]).map(m => `
       <div class="hs"><h3>${MODES[m].name}</h3>
-      ${(sc[m] ?? []).length ? `<ol>${sc[m].map(r => `<li><b>${cr(r.score)}</b><small>${esc(r.rank)} · ${esc(r.date)}</small></li>`).join('')}</ol>` : '<p class="dim">No runs yet.</p>'}
+      ${(sc[m] ?? []).length ? `<ol>${sc[m].map(r => `<li><b>${cr(r.score)}</b> <span class="stars sm">${starStr(r.stars ?? starsFor(m, r.score))}</span><small>${esc(r.rank)} · ${esc(r.date)}</small></li>`).join('')}</ol>` : '<p class="dim">No runs yet.</p>'}
       </div>`).join('')}</div>
     <button class="btn primary" data-close data-autofocus>Close</button>`);
 }
@@ -177,6 +181,7 @@ function enterGame() {
     <div class="cols">
       <div class="side">
         <div class="port glass" id="port"></div>
+        <div class="goal glass" id="goal"></div>
         <div class="news glass" id="news"></div>
       </div>
       <div class="main">
@@ -194,8 +199,8 @@ function render() {
   const left = E.daysLeft(s);
   $('#hud').innerHTML = `
     <div class="pill day ${left <= 3 ? 'warn' : ''}"><small>Day</small><b>${s.day}<i>/${s.maxDays}</i></b></div>
-    <div class="pill"><small>Credits</small><b>${cr(s.cash)}</b></div>
-    <div class="pill ${s.debt > 0 ? 'debt' : 'clear'}"><small>Debt</small><b>${s.debt > 0 ? cr(s.debt) : 'None'}</b></div>
+    <div class="pill"><small>Credits</small><b title="${fmt(s.cash)}">${crs(s.cash)}</b></div>
+    <div class="pill ${s.debt > 0 ? 'debt' : 'clear'}"><small>Debt</small><b title="${fmt(s.debt)}">${s.debt > 0 ? crs(s.debt) : 'None'}</b></div>
     <div class="pill"><small>Hold</small><b>${E.holdUsed(s)}<i>/${E.holdCap(s)}</i></b></div>
     <button class="pill icon" id="menu-btn" aria-label="Menu">☰</button>`;
   $('#menu-btn').onclick = () => { sfx('click'); showMenu(); };
@@ -211,9 +216,16 @@ function render() {
       <div class="tags">${tags.map(t => `<span>${t}</span>`).join('')}</div>
     </div>`;
 
+  const worth = E.score(s).total, goals = GOALS[s.mode], got = starsFor(s.mode, worth);
+  const next = goals[got], prev = got ? goals[got - 1] : 0;
+  const pct = next ? Math.max(0, Math.min(100, ((worth - prev) / (next - prev)) * 100)) : 100;
+  $('#goal').innerHTML = `<div class="goal-top"><span class="stars">${starStr(got)}</span><small>Worth ${cr(worth)}</small></div>
+    <div class="bar"><i style="width:${pct}%"></i></div>
+    <small class="dim">${next ? `Next star at ${cr(next)} (credits + cargo − debt)` : 'All three stars! Now push for a record.'}</small>`;
+
   const items = E.news(s);
   $('#news').innerHTML = `<h3>📡 Galaxy News</h3>${items.length ? `<ul>${items.slice(0, 4).map(n => `
-    <li class="${n.status}"><span class="badge">${n.status === 'rumor' ? `Rumor · in ${n.days}d` : `Now · ${n.days}d left`}</span>${esc(n.text)}</li>`).join('')}</ul>`
+    <li class="${n.status} ${n.event.kind}"><span class="badge">${n.event.kind === 'raid' ? '☠️ ' : n.event.kind === 'calm' ? '🛡️ ' : ''}${n.status === 'rumor' ? `Rumor · in ${n.days}d` : `Now · ${n.days}d left`}</span>${esc(n.text)}</li>`).join('')}</ul>`
     : '<p class="dim">Quiet day in the galaxy.</p>'}
     ${E.isBroke(s) ? `<div class="broke"><p>😬 <b>You're out of credits</b> and have nothing to sell.</p><button class="btn primary small" id="rescue">${s.rescued ? 'End this run' : 'Call Space Rescue (+500, added to debt)'}</button></div>` : ''}
     ${left <= 3 ? `<p class="warnline">${left === 0 ? '🏁 Last day! Sell up, then finish your run.' : `⏳ ${left} day${left > 1 ? 's' : ''} left. Anything still in your hold is sold for you at the end.`}</p>` : ''}`;
@@ -350,7 +362,7 @@ function showMap(initial?: PortId) {
       <defs>${PORTS.map(p => `<radialGradient id="pg-${p.id}" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="${p.colors[0]}"/><stop offset=".55" stop-color="${p.colors[1]}"/><stop offset="1" stop-color="${p.colors[2]}"/></radialGradient>`).join('')}</defs>
       ${others.map(p => {
         const ok = E.canTravel(s, p.id), d = E.travelDays(s, p.id);
-        const mx = here.x + (p.x - here.x) * 0.6, my = here.y + (p.y - here.y) * 0.6;
+        const mx = (here.x + p.x) / 2, my = (here.y + p.y) / 2;
         return `<line x1="${here.x}" y1="${here.y}" x2="${p.x}" y2="${p.y}" class="route ${target === p.id ? 'on' : ''} ${ok ? '' : 'off'}"/>
           <g class="dlabel ${target === p.id ? 'on' : ''}"><rect x="${mx - 5}" y="${my - 3.4}" width="10" height="6.8" rx="3.4"/><text x="${mx}" y="${my + 1.6}">${d}d</text></g>`;
       }).join('')}
@@ -358,13 +370,13 @@ function showMap(initial?: PortId) {
         <circle cx="${p.x}" cy="${p.y}" r="9" class="hit"/>
         <circle cx="${p.x}" cy="${p.y}" r="${p.id === s.port ? 6 : 5}" fill="url(#pg-${p.id})" class="orb"/>
         ${p.ring ? `<ellipse cx="${p.x}" cy="${p.y}" rx="8" ry="2.2" class="ring"/>` : ''}
-        <text x="${p.x}" y="${p.y + (p.y > 85 ? -9 : 11)}" class="pname">${p.id === s.port ? '📍 ' : ''}${p.name}</text>
+        <text x="${p.x}" y="${p.y + (p.y > 85 || (p.id === s.port && p.y > 12) ? -9 : 11)}" class="pname">${p.id === s.port ? '📍 ' : ''}${p.name}</text>
         ${p.id !== s.port ? `<text x="${p.x + 6}" y="${p.y - 5}" class="pnum">${others.indexOf(p) + 1}</text>` : ''}
       </g>`).join('')}
     </svg>`;
-    let panel = '<p class="dim center">Tap a port on the map (or press 1–5) to see what it pays.</p>';
+    let panel = '<p class="dim center">Tap a port on the map (or press its number) to see what it pays.</p>';
     if (target) {
-      const t = PORT[target], d = E.travelDays(s, target), ok = E.canTravel(s, target), seen = s.seen[target];
+      const t = PORT[target], d = E.travelDays(s, target), ok = E.canTravel(s, target), seen = E.knownPrices(s, target), live = !!E.level(s, 'scanner');
       const risk = E.dangerLabel(s, target);
       const evs = E.news(s).filter(n => n.event.port === target || n.event.port === null);
       panel = `
@@ -380,7 +392,7 @@ function showMap(initial?: PortId) {
           return `<tr class="${s.cargo[g.id] ? 'own' : ''}"><td>${g.emoji} <span class="gn">${g.name}</span>${s.cargo[g.id] ? ` <small>×${s.cargo[g.id]}</small>` : ''}</td><td>${fmt(hereB)}</td><td>${thereS !== undefined ? fmt(thereS) : '?'}</td>
             <td class="${(ownGain ?? gain) > 0 ? 'pos' : 'neg'}">${thereS === undefined ? '' : `${(ownGain ?? gain) > 0 ? '+' : '−'}${fmt(Math.abs(ownGain ?? gain))}`}</td></tr>`;
         }).join('')}</tbody></table>
-        <p class="fine">Prices there as of day ${seen?.day ?? '?'}${seen && seen.day < s.day ? ' (they may have changed)' : ''}.</p>
+        <p class="fine">${live ? '📡 Live prices from your Trade Scanner.' : `Prices there as of day ${seen?.day ?? '?'}${seen && seen.day < s.day ? ' (they may have changed). A Trade Scanner shows live prices.' : '.'}`}</p>
         `;
     }
     return `<div class="map-head"><h2>Star Map</h2><button class="btn ghost small" data-close>✕ Close</button></div>
@@ -521,17 +533,19 @@ function showShipyard() {
     { id: 'hold', icon: '📦', name: 'Cargo Hold', now: `${HOLD_LEVELS[s.hold]} crates`, next: s.hold + 1 < HOLD_LEVELS.length ? `${HOLD_LEVELS[s.hold + 1]} crates` : '' },
     { id: 'engine', icon: '🔥', name: 'Engines', now: `${Math.round((1 - ENGINE_LEVELS[s.engine]) * 100)}% faster trips`, next: s.engine + 1 < ENGINE_LEVELS.length ? `${Math.round((1 - ENGINE_LEVELS[s.engine + 1]) * 100)}% faster, better escapes` : '' },
     { id: 'shields', icon: '🛡️', name: 'Shields', now: `Level ${s.shields}`, next: s.shields < 3 ? `Level ${s.shields + 1}: win more fights, lose less in storms` : '' },
+    { id: 'scanner', icon: '📡', name: 'Trade Scanner', now: E.level(s, 'scanner') ? 'Live prices for every port' : 'Not installed', next: E.level(s, 'scanner') ? '' : 'See live prices for every port on the map' },
+    { id: 'decoys', icon: '🎈', name: 'Decoy Balloons', now: E.level(s, 'decoys') ? 'Pirates chase your decoys' : 'Not installed', next: E.level(s, 'decoys') ? '' : 'Pirates find you about 3× less often' },
   ];
   openModal(`<h2>🛠️ ${p.name} Shipyard</h2><p class="tag">You have ${cr(s.cash)}.</p>
     <div class="upgrades">${cards.map((c, i) => {
-      const cost = E.upgradeCost(s, c.id), max = E.upgradeMax(c.id), lvl = s[c.id];
+      const cost = E.upgradeCost(s, c.id), max = E.upgradeMax(c.id), lvl = E.level(s, c.id);
       return `<div class="upg"><div class="upg-icon">${c.icon}</div><div class="upg-info"><b>${c.name}</b>
         <div class="pips">${Array.from({ length: max }, (_, k) => `<i class="${k < lvl ? 'on' : ''}"></i>`).join('')}</div>
         <small>Now: ${c.now}${c.next ? `<br>Next: ${c.next}` : ''}</small></div>
         ${cost === null ? '<span class="maxed">MAX</span>' : `<button class="btn ${cost <= s.cash ? 'primary' : ''} small" data-u="${c.id}" ${cost <= s.cash ? '' : 'disabled'}><kbd>${i + 1}</kbd>${cr(cost)}</button>`}</div>`;
     }).join('')}</div>
     <button class="btn ghost" data-close data-autofocus>Done</button>`,
-  { keys: e => { const n = parseInt(e.key, 10); if (n >= 1 && n <= 3) { buyUp(cards[n - 1].id); return true; } } });
+  { keys: e => { const n = parseInt(e.key, 10); if (n >= 1 && n <= cards.length) { buyUp(cards[n - 1].id); return true; } } });
   document.querySelectorAll<HTMLElement>('[data-u]').forEach(b => b.onclick = () => buyUp(b.dataset.u as E.UpgradeId));
   function buyUp(id: E.UpgradeId) {
     if (E.upgrade(s, id)) { sfx('upgrade'); render(); showShipyard(); toast('Upgrade installed! ✨', 'good'); }
@@ -631,7 +645,8 @@ function endRun() {
   const rank = rankFor(sc.total);
   const all = scores();
   const list = all[s.mode] ?? [];
-  const row: ScoreRow = { score: sc.total, rank, date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) };
+  const stars = starsFor(s.mode, sc.total);
+  const row: ScoreRow = { score: sc.total, rank, stars, date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) };
   if (sc.total > 0) list.push(row);
   list.sort((a, b) => b.score - a.score);
   const place = list.indexOf(row);
@@ -643,7 +658,9 @@ function endRun() {
     <small class="eyebrow">${MODES[s.mode].name} · ${s.maxDays} days</small>
     <h2>${best ? '🏆 New high score!' : sc.total > 0 ? 'Run complete!' : 'Ouch! In the red'}</h2>
     <div class="final">${cr(sc.total)}</div>
+    <div class="stars big">${starStr(stars)}</div>
     <p class="rank">${rank}</p>
+    <p class="dim goalline">${stars < 3 ? `Next star at ${cr(GOALS[s.mode][stars])}` : 'Three-star trader!'}${s.debt === 0 ? ' · 🎖️ Debt free' : ''}</p>
     <div class="breakdown">
       <div><span>Credits</span><b>${cr(sc.cash)}</b></div>
       ${sc.cargo ? `<div><span>Cargo sold</span><b>+${fmt(sc.cargo)}</b></div>` : ''}

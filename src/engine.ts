@@ -1,6 +1,6 @@
 // Space Cargo Trader rules, kept apart from drawing. State is plain JSON so it can be saved and reloaded.
 import {
-  GOODS, GOOD, GOOD_IDS, PORTS, PORT, HOLD_LEVELS, HOLD_COSTS, ENGINE_LEVELS, ENGINE_COSTS, SHIELD_COSTS,
+  GOODS, GOOD, GOOD_IDS, PORTS, PORT, HOLD_LEVELS, HOLD_COSTS, ENGINE_LEVELS, ENGINE_COSTS, SHIELD_COSTS, SCANNER_COSTS, DECOY_COSTS,
   WAREHOUSE_COST, WAREHOUSE_SPACE, INTEREST, START_CASH, START_DEBT, MODES,
   type GoodId, type PortId, type ModeId,
 } from './data';
@@ -9,8 +9,8 @@ export type Stock = Record<GoodId, number>;
 
 export interface GameEvent {
   id: number;
-  kind: 'shortage' | 'glut' | 'boom' | 'bust';
-  good: GoodId;
+  kind: 'shortage' | 'glut' | 'boom' | 'bust' | 'raid' | 'calm';
+  good: GoodId | null; // null for raid/calm, which change pirate danger instead of prices
   port: PortId | null; // null = the whole galaxy
   mult: number;
   start: number;       // first day it applies
@@ -41,6 +41,8 @@ export interface State {
   hold: number;         // upgrade levels
   engine: number;
   shields: number;
+  scanner?: number;    // 0/1, optional so v1.0 saves still load
+  decoys?: number;
   warehouses: Partial<Record<PortId, Stock>>;
   jitter: Record<PortId, Stock>;
   drift: Record<PortId, Stock>;    // log of slow random price drift
@@ -92,6 +94,18 @@ export function newGame(mode: ModeId, seed = (Math.random() * 2 ** 31) | 0): Sta
   spawnEvent(s, 1);
   // Day-one price board: you start knowing every market, and it goes stale as days pass.
   for (const p of PORTS) record(s, p.id);
+  return s;
+}
+
+/** Bring an older save up to date (new ports added in v1.1). */
+export function migrate(s: State): State {
+  for (const p of PORTS) {
+    if (s.jitter[p.id]) continue;
+    s.jitter[p.id] = emptyStock(); s.drift[p.id] = emptyStock(); s.pressure[p.id] = emptyStock(); s.prevRef[p.id] = emptyStock();
+    for (const g of GOOD_IDS) { s.jitter[p.id][g] = 0.9 + rand(s) * 0.2; s.drift[p.id][g] = gauss(s) * 0.08; }
+    for (const g of GOOD_IDS) s.prevRef[p.id][g] = refPrice(s, p.id, g);
+    record(s, p.id);
+  }
   return s;
 }
 
@@ -223,18 +237,31 @@ const BUST_TEXT: Record<GoodId, string> = {
   maps: 'A free map app came out. Star Map prices drop everywhere.',
 };
 
+const RAID_TEXT = [
+  'The Rusty Spoons pirate gang is prowling near {p}. Fly carefully!',
+  'Pirate sightings around {p}! Space lanes there are dangerous.',
+  'Captain Crumbbeard was spotted near {p}. Guard your cargo!',
+];
+const CALM_TEXT = [
+  'Space Patrol is guarding the lanes around {p}. Safe travels!',
+  'A shiny new patrol fleet arrived at {p}. Pirates are hiding.',
+];
+
 export function spawnEvent(s: State, minLead = 0) {
   const active = s.events.filter(e => e.end >= s.day);
   if (active.length >= 4) return;
   const roll = rand(s);
-  const kind: GameEvent['kind'] = roll < 0.4 ? 'shortage' : roll < 0.7 ? 'glut' : roll < 0.87 ? 'boom' : 'bust';
-  const good = pick(s, GOODS).id;
-  const port = kind === 'shortage' || kind === 'glut' ? pick(s, PORTS).id : null;
+  const kind: GameEvent['kind'] = roll < 0.34 ? 'shortage' : roll < 0.6 ? 'glut' : roll < 0.74 ? 'boom' : roll < 0.84 ? 'bust' : roll < 0.94 ? 'raid' : 'calm';
+  const lane = kind === 'raid' || kind === 'calm';
+  const good = lane ? null : pick(s, GOODS).id;
+  const port = kind === 'boom' || kind === 'bust' ? null : pick(s, lane ? PORTS.filter(p => p.id !== 'rust') : PORTS).id;
   if (active.some(e => e.good === good && e.port === port)) return;
-  const mult = kind === 'shortage' ? 2 + rand(s) * 0.7 : kind === 'glut' ? 0.38 + rand(s) * 0.15 : kind === 'boom' ? 1.45 + rand(s) * 0.25 : 0.6 + rand(s) * 0.1;
+  const mult = kind === 'shortage' ? 2 + rand(s) * 0.7 : kind === 'glut' ? 0.38 + rand(s) * 0.15 : kind === 'boom' ? 1.45 + rand(s) * 0.25 : kind === 'bust' ? 0.6 + rand(s) * 0.1 : 1;
   const start = s.day + randInt(s, minLead, 2);
   const end = start + randInt(s, 2, 4);
-  const tpl = { shortage: SHORT_TEXT, glut: GLUT_TEXT, boom: BOOM_TEXT, bust: BUST_TEXT }[kind][good];
+  const tpl = lane
+    ? pick(s, kind === 'raid' ? RAID_TEXT : CALM_TEXT)
+    : { shortage: SHORT_TEXT, glut: GLUT_TEXT, boom: BOOM_TEXT, bust: BUST_TEXT }[kind as 'shortage'][good!];
   const text = tpl.replace('{p}', port ? PORT[port].name : '');
   s.events.push({ id: s.nextEventId++, kind, good, port, mult, start, end, text });
 }
@@ -279,12 +306,22 @@ export function canTravel(s: State, to: PortId) {
   return !s.over && !s.travel && to !== s.port && travelDays(s, to) <= daysLeft(s);
 }
 /** Chance (0..1) that something happens on the way. */
+/** Base pirate danger near a port, plus raids, minus patrols. */
+export function portDanger(s: State, port: PortId, day = s.day): number {
+  let d = PORT[port].danger;
+  for (const e of s.events) {
+    if (e.port !== port || day < e.start || day > e.end) continue;
+    if (e.kind === 'raid') d += 0.25;
+    if (e.kind === 'calm') d = 0;
+  }
+  return d;
+}
 export function tripRisk(s: State, to: PortId, from: PortId = s.port) {
   const d = travelDays(s, to, from);
-  return Math.min(0.75, 0.1 + (PORT[from].danger + PORT[to].danger) * 0.8 + 0.04 * d);
+  return Math.min(0.75, 0.1 + (portDanger(s, from) + portDanger(s, to)) * 0.8 + 0.04 * d);
 }
 export function dangerLabel(s: State, to: PortId): 'Low' | 'Medium' | 'High' {
-  const pirates = (PORT[s.port].danger + PORT[to].danger) / 2;
+  const pirates = (portDanger(s, s.port) + portDanger(s, to)) / 2 * ((s.decoys ?? 0) ? 0.5 : 1);
   return pirates >= 0.17 ? 'High' : pirates >= 0.1 ? 'Medium' : 'Low';
 }
 
@@ -301,8 +338,8 @@ export function depart(s: State, to: PortId): Encounter | null {
 function rollEncounter(s: State, to: PortId): Encounter | null {
   const from = s.travel!.from;
   if (rand(s) >= tripRisk(s, to, from)) return null;
-  const danger = (PORT[from].danger + PORT[to].danger) / 2;
-  const wPirate = 1.6 + danger * 12, wStorm = 1.6, wCrate = 1.2, wTrader = 1;
+  const danger = (portDanger(s, from) + portDanger(s, to)) / 2;
+  const wPirate = (1.6 + danger * 12) * ((s.decoys ?? 0) ? 0.35 : 1), wStorm = 1.6, wCrate = 1.2, wTrader = 1;
   let r = rand(s) * (wPirate + wStorm + wCrate + wTrader);
   const loaded = holdUsed(s) > 0 || s.cash > 200;
   if ((r -= wPirate) < 0) return loaded ? { kind: 'pirates', strength: Math.min(4, 1 + Math.floor(rand(s) * 2 + danger * 6 + s.day / 25)) } : null;
@@ -468,17 +505,29 @@ export function wait(s: State): boolean {
 }
 
 // ---------- Shipyard ----------
-export type UpgradeId = 'hold' | 'engine' | 'shields';
+export type UpgradeId = 'hold' | 'engine' | 'shields' | 'scanner' | 'decoys';
+const UP_COSTS: Record<UpgradeId, number[]> = { hold: HOLD_COSTS, engine: ENGINE_COSTS, shields: SHIELD_COSTS, scanner: SCANNER_COSTS, decoys: DECOY_COSTS };
+export const level = (s: State, u: UpgradeId) => s[u] ?? 0;
 export function upgradeCost(s: State, u: UpgradeId): number | null {
-  const lvl = s[u], costs = u === 'hold' ? HOLD_COSTS : u === 'engine' ? ENGINE_COSTS : SHIELD_COSTS;
+  const lvl = level(s, u), costs = UP_COSTS[u];
   return lvl + 1 < costs.length ? costs[lvl + 1] : null;
 }
-export function upgradeMax(u: UpgradeId) { return (u === 'hold' ? HOLD_COSTS : u === 'engine' ? ENGINE_COSTS : SHIELD_COSTS).length - 1; }
+export function upgradeMax(u: UpgradeId) { return UP_COSTS[u].length - 1; }
+/** What you know about a port's prices: live with a scanner, otherwise the last time you saw it. */
+export function knownPrices(s: State, port: PortId): Seen | undefined {
+  if (level(s, 'scanner')) {
+    const buyP = emptyStock(), sellP = emptyStock();
+    for (const g of GOOD_IDS) { buyP[g] = buyPrice(s, g, port); sellP[g] = sellPrice(s, g, port); }
+    return { day: s.day, buy: buyP, sell: sellP };
+  }
+  return s.seen[port];
+}
+
 export function upgrade(s: State, u: UpgradeId): boolean {
   const c = upgradeCost(s, u);
   if (c === null || c > s.cash || !PORT[s.port].shipyard || s.travel) return false;
   s.cash -= c;
-  s[u]++;
+  s[u] = level(s, u) + 1;
   return true;
 }
 

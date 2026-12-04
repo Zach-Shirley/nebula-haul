@@ -1,7 +1,7 @@
 // Static game data: goods, ports, upgrades and run modes. Everything here is fictional.
 
 export type GoodId = 'gum' | 'melon' | 'ice' | 'noodle' | 'parts' | 'crystal' | 'maps';
-export type PortId = 'nova' | 'moss' | 'cinder' | 'frost' | 'glitter' | 'rust';
+export type PortId = 'nova' | 'moss' | 'cinder' | 'frost' | 'glitter' | 'rust' | 'halo' | 'zap';
 
 export interface Good {
   id: GoodId;
@@ -75,6 +75,18 @@ export const PORTS: Port[] = [
     colors: ['#ffe0a3', '#b8763a', '#2e1a0c'], ring: true,
     mult: { gum: 1.2, melon: 1.2, ice: 1.1, noodle: 1.35, parts: 1.4, crystal: 1.4, maps: 0.5 },
   },
+  {
+    id: 'halo', name: 'Halo Gardens', blurb: 'A floating sky-resort wrapped in a golden ring. Fancy tourists love crystals, and the ice mines underneath are cheap.',
+    x: 50, y: 4, danger: 0.06, volatility: 0.06, shipyard: false, bank: true,
+    colors: ['#fff6d6', '#f5b942', '#5a3a08'], ring: true,
+    mult: { gum: 1.4, melon: 1.0, ice: 0.55, noodle: 1.3, parts: 1.1, crystal: 1.75, maps: 1.15 },
+  },
+  {
+    id: 'zap', name: 'Zapton Relay', blurb: 'A buzzing tech relay full of robot builders and map nerds. Cheap maps and gum, hungry for melons.',
+    x: 94, y: 45, danger: 0.16, volatility: 0.1, shipyard: true, bank: true,
+    colors: ['#d8fff4', '#2ee6b0', '#063d33'], ring: false,
+    mult: { gum: 0.55, melon: 1.7, ice: 1.05, noodle: 1.0, parts: 1.6, crystal: 0.95, maps: 0.65 },
+  },
 ];
 export const PORT: Record<PortId, Port> = Object.fromEntries(PORTS.map(p => [p.id, p])) as Record<PortId, Port>;
 
@@ -83,6 +95,8 @@ export const HOLD_COSTS = [0, 1200, 3000, 7000, 15000];
 export const ENGINE_LEVELS = [1, 0.8, 0.62, 0.5];
 export const ENGINE_COSTS = [0, 2000, 5000, 11000];
 export const SHIELD_COSTS = [0, 1500, 4000, 9000];
+export const SCANNER_COSTS = [0, 3500];  // live prices for every port on the map
+export const DECOY_COSTS = [0, 4000];    // pirates find you far less often
 export const WAREHOUSE_COST = 2500;
 export const WAREHOUSE_SPACE = 60;
 
@@ -96,6 +110,16 @@ export const MODES: Record<ModeId, { name: string; days: number; blurb: string }
   classic: { name: 'Classic', days: 30, blurb: '30 days. The full trip.' },
   marathon: { name: 'Marathon', days: 50, blurb: '50 days. Build an empire.' },
 };
+
+/** Net-worth targets for one, two and three stars in each run length. */
+export const GOALS: Record<ModeId, [number, number, number]> = {
+  quick: [8000, 20000, 40000],
+  classic: [20000, 60000, 150000],
+  marathon: [60000, 200000, 500000],
+};
+export function starsFor(mode: ModeId, score: number) {
+  return GOALS[mode].filter(g => score >= g).length;
+}
 
 export const RANKS: { min: number; title: string }[] = [
   { min: -Infinity, title: 'Lost in Space' },

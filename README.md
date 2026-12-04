@@ -1,8 +1,8 @@
 # Space Cargo Trader
 
-**Status: Finished (v1.0, December 2026).** Playable on desktop and phones, installable, plays offline.
+**Status: Finished (v1.1, December 2026).** Playable on desktop and phones, installable, plays offline.
 
-A space trading game. You fly a little cargo ship between six ports, buying goods where they are cheap and selling them where they are wanted. Prices move with supply and demand, galaxy news and your own trading. Pirates and ion storms lurk on the space lanes, your starting loan grows every day, and the run ends after a set number of days. Finish with as many credits as you can.
+A space trading game. You fly a little cargo ship between eight ports, buying goods where they are cheap and selling them where they are wanted. Prices move with supply and demand, galaxy news and your own trading. Pirates and ion storms lurk on the space lanes, your starting loan grows every day, and the run ends after a set number of days. Finish with as many credits as you can.
 
 Everything is fictional: Moon Melons, Comet Ice, Star Maps and the rest. There is no real money, real stocks or crypto anywhere in it.
 
@@ -20,18 +20,20 @@ Everything is fictional: Moon Melons, Comet Ice, Star Maps and the rest. There i
 
 ## The rules
 
-- **Six ports.** Mossmoon grows melons and noodles, Cinder Forge builds robot parts and is desperate for ice, Frostbite Ring has ice and wants noodles, Glitter Reef has crystals and pays a lot for melons, Nova Dock is the fair middle, and Rustbucket Rift has cheap star maps, wild prices and the most pirates.
+- **Eight ports.** Mossmoon grows melons and noodles, Cinder Forge builds robot parts and is desperate for ice, Frostbite Ring has ice and wants noodles, Glitter Reef has crystals and pays a lot for melons, Nova Dock is the fair middle, Halo Gardens is a sky resort with cheap ice that loves crystals, Zapton Relay sells cheap maps and gum and wants melons and parts, and Rustbucket Rift has cheap star maps, wild prices and the most pirates.
 - **Prices react.** Buying pushes a price up and selling pushes it down; that pressure fades over a few days. Prices also drift randomly, faster at Rustbucket Rift.
-- **News.** Shortages, gluts and galaxy-wide crazes change prices for a few days. Rumors announce them a day or two ahead.
+- **News.** Shortages, gluts and galaxy-wide crazes change prices for a few days. Pirate raids make a port's lanes dangerous; Space Patrol makes them safe. Rumors announce events a day or two ahead.
 - **Travel** takes 1 to 4 days. Something may happen on the way: pirates, an ion storm, a floating crate or a wandering trader with a bargain. Dangerous ports make pirates more likely.
-- **Upgrades** at Nova Dock, Cinder Forge and Frostbite Ring: cargo hold (20 up to 120 crates), engines (up to 50% faster trips and better escapes) and shields (better fights, fewer storm losses).
+- **Upgrades** at Nova Dock, Cinder Forge, Frostbite Ring and Zapton Relay: cargo hold (20 up to 120 crates), engines (up to 50% faster trips and better escapes), shields (better fights, fewer storm losses), a Trade Scanner (live prices for every port on the map) and Decoy Balloons (pirates find you about 3× less often).
 - **Storage.** Rent a warehouse at any port for 60 crates of stash space.
 - **Bank.** You start with 1,500 credits and a 1,000 credit loan that grows 3% a day. Borrow more or repay at any port except Rustbucket Rift.
+- **Stars.** Each run length has three net-worth goals (Quick 8k / 20k / 40k, Classic 20k / 60k / 150k, Marathon 60k / 200k / 500k). A goal bar shows how close you are.
+- **Broke?** Space Rescue tows you a one-time 500 credit loan. Scores below zero don't go on the board.
 - **Score** = credits + cargo and stored goods (sold for you at the end) − debt. Your top five per mode are saved, and an unfinished run is saved automatically.
 
 ## Controls
 
-Touch or mouse everywhere. Keyboard: ↑↓ pick a good, **B** buy, **S** sell, **T** travel, **W** wait a day, **Y** shipyard, **L** bank, **H** storage, **Esc** menu. In the trade sheet ← → change the amount (Shift for 10), **M** max, **Enter** confirm. On the map **1–5** pick a port and **Enter** launches. Encounters take **1–3**.
+Touch or mouse everywhere. Keyboard: ↑↓ pick a good, **B** buy, **S** sell, **T** travel, **W** wait a day, **Y** shipyard, **L** bank, **H** storage, **Esc** menu. In the trade sheet ← → change the amount (Shift for 10), **M** max, **Enter** confirm. On the map the number keys pick a port and **Enter** launches. Encounters take **1–3**.
 
 ## Run it locally
 
@@ -51,9 +53,9 @@ Vite and TypeScript with no runtime dependencies apart from the bundled Outfit f
 
 ## Verification
 
-- `npm test` (17 tests): prices rise when you buy and fall when you sell, buying and selling straight back always loses money, quotes match real costs, the hold and cash limits, pressure fading, prices staying sane over 50 days, events, interest, the borrowing cap, shipyard and bank rules, warehouses, scoring, travel and the day limit, every encounter choice across 400 seeded trips, and a greedy bot that makes money on every seed.
+- `npm test` (22 tests): prices rise when you buy and fall when you sell, buying and selling straight back always loses money, quotes match real costs, the hold and cash limits, pressure fading, prices staying sane over 50 days, events, interest, the borrowing cap, shipyard and bank rules, warehouses, scoring, travel and the day limit, every encounter choice across 400 seeded trips, a greedy bot that makes money on every seed, raids and patrols, the scanner and decoys, rescue, and loading older saves.
 - Headless Chromium (Playwright, `scripts/smoke.mjs`): title, new run, buy, map, travel, encounters, sell, bank, storage and the end screen at 1280×800 and at 375×740 with touch. No console errors and no sideways scroll at 375px.
-- A separate AI agent play-tested the live site in a browser (see below).
+- A separate AI agent (Sonnet) play-tested a full Quick run on desktop and a Classic run on a 375px phone. Its fixes: resuming a run saved mid-trip, a rescue for broke players, no negative high scores, a pirate tip, map layout, 44px tap targets and a softer best trade loop.
 - Not tested: real phones and how the music sounds on phone speakers.
 
 All rights reserved; source is public to read.

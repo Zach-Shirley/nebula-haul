@@ -142,6 +142,57 @@ describe('money', () => {
   });
 });
 
+describe('v1.1 additions', () => {
+  it('raids raise danger and patrols clear it', () => {
+    const s = E.newGame('classic', 8);
+    s.events = [];
+    const base = E.portDanger(s, 'moss');
+    s.events.push({ id: 1, kind: 'raid', good: null, port: 'moss', mult: 1, start: s.day, end: s.day + 2, text: 'x' });
+    expect(E.portDanger(s, 'moss')).toBeCloseTo(base + 0.25);
+    s.events = [{ id: 2, kind: 'calm', good: null, port: 'moss', mult: 1, start: s.day, end: s.day + 2, text: 'x' }];
+    expect(E.portDanger(s, 'moss')).toBe(0);
+    expect(E.refPrice(s, 'moss', 'melon')).toBeGreaterThan(0);
+  });
+
+  it('scanner shows live prices; decoys and scanner are one-time buys', () => {
+    const s = E.newGame('classic', 9);
+    s.cash = 100000;
+    for (let i = 0; i < 6; i++) E.advanceDay(s);
+    expect(E.knownPrices(s, 'halo')!.day).toBe(1);
+    expect(E.upgrade(s, 'scanner')).toBe(true);
+    expect(E.knownPrices(s, 'halo')!.day).toBe(s.day);
+    expect(E.knownPrices(s, 'halo')!.sell.ice).toBe(E.sellPrice(s, 'ice', 'halo'));
+    expect(E.upgrade(s, 'scanner')).toBe(false);
+    expect(E.upgrade(s, 'decoys')).toBe(true);
+    expect(E.upgradeCost(s, 'decoys')).toBeNull();
+  });
+
+  it('decoys make pirates rarer', () => {
+    const count = (decoys: number) => {
+      let n = 0;
+      for (let seed = 1; seed < 500; seed++) {
+        const s = E.newGame('classic', seed);
+        s.decoys = decoys; s.events = [];
+        E.buy(s, 'ice', 10);
+        if (E.depart(s, 'rust')?.kind === 'pirates') n++;
+      }
+      return n;
+    };
+    expect(count(1)).toBeLessThan(count(0) * 0.6);
+  });
+
+  it('old saves without the new ports are migrated', () => {
+    const s = E.newGame('classic', 10) as E.State;
+    for (const k of ['jitter', 'drift', 'pressure', 'prevRef'] as const) { delete (s[k] as Record<string, unknown>).halo; delete (s[k] as Record<string, unknown>).zap; }
+    delete s.seen.halo;
+    E.migrate(s);
+    expect(E.buyPrice(s, 'ice', 'halo')).toBeGreaterThan(0);
+    expect(s.seen.halo).toBeTruthy();
+    E.advanceDay(s);
+    expect(Number.isFinite(E.refPrice(s, 'zap', 'maps'))).toBe(true);
+  });
+});
+
 describe('travel', () => {
   it('trips take days and cannot run past the end', () => {
     const s = E.newGame('quick', 4);
