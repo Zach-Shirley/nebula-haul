@@ -1,0 +1,59 @@
+# Nebula Haul
+
+**Status: Finished (v1.0, December 2026).** Playable on desktop and phones, installable, plays offline.
+
+A space trading game. You fly a little cargo ship between six ports, buying goods where they are cheap and selling them where they are wanted. Prices move with supply and demand, galaxy news and your own trading. Pirates and ion storms lurk on the space lanes, your starting loan grows every day, and the run ends after a set number of days. Finish with as many credits as you can.
+
+Everything is fictional: Moon Melons, Comet Ice, Star Maps and the rest. There is no real money, real stocks or crypto anywhere in it.
+
+**Play:** https://nebula-haul.vercel.app · also in the [Foundry Arcade](https://foundry-arcade.vercel.app)
+
+![Nebula Haul: the Nova Dock market](docs/screenshot.png)
+
+## How to play in 30 seconds
+
+1. Pick a run: **Quick Haul** (15 days), **Classic** (30) or **Marathon** (50).
+2. Look at the market. **Buy** something cheap.
+3. Press **Travel**. The star map shows what every port paid last time you heard, so you can see where your cargo is worth more. Launch.
+4. Survive the trip (pay off pirates, run, or fight), then **Sell** for a profit.
+5. Upgrade your cargo hold, engines and shields at a shipyard, pay off your loan, and repeat until the days run out.
+
+## The rules
+
+- **Six ports.** Mossmoon grows melons and noodles, Cinder Forge builds robot parts and is desperate for ice, Frostbite Ring has ice and wants noodles, Glitter Reef has crystals and pays a lot for melons, Nova Dock is the fair middle, and Rustbucket Rift has cheap star maps, wild prices and the most pirates.
+- **Prices react.** Buying pushes a price up and selling pushes it down; that pressure fades over a few days. Prices also drift randomly, faster at Rustbucket Rift.
+- **News.** Shortages, gluts and galaxy-wide crazes change prices for a few days. Rumors announce them a day or two ahead.
+- **Travel** takes 1 to 4 days. Something may happen on the way: pirates, an ion storm, a floating crate or a wandering trader with a bargain. Dangerous ports make pirates more likely.
+- **Upgrades** at Nova Dock, Cinder Forge and Frostbite Ring: cargo hold (20 up to 120 crates), engines (up to 50% faster trips and better escapes) and shields (better fights, fewer storm losses).
+- **Storage.** Rent a warehouse at any port for 60 crates of stash space.
+- **Bank.** You start with 1,500 credits and a 1,000 credit loan that grows 3% a day. Borrow more or repay at any port except Rustbucket Rift.
+- **Score** = credits + cargo and stored goods (sold for you at the end) − debt. Your top five per mode are saved, and an unfinished run is saved automatically.
+
+## Controls
+
+Touch or mouse everywhere. Keyboard: ↑↓ pick a good, **B** buy, **S** sell, **T** travel, **W** wait a day, **Y** shipyard, **L** bank, **H** storage, **Esc** menu. In the trade sheet ← → change the amount (Shift for 10), **M** max, **Enter** confirm. On the map **1–5** pick a port and **Enter** launches. Encounters take **1–3**.
+
+## Run it locally
+
+```
+npm install
+npm run dev        # http://127.0.0.1:5737
+npm test
+npm run build      # base "/"
+BASE_PATH=/play/nebula-haul/ npm run build   # or: npx vite build --base=/play/nebula-haul/
+```
+
+On Git Bash for Windows, set `MSYS_NO_PATHCONV=1` before passing `BASE_PATH`.
+
+## How it works
+
+Vite and TypeScript with no runtime dependencies apart from the bundled Outfit font. `src/engine.ts` holds all the rules as plain functions over a JSON state with a seeded random generator, apart from any drawing: prices, events, travel, encounters, upgrades, the bank, warehouses and scoring. `src/main.ts` is the interface, `src/stars.ts` the warp-speed starfield, and `src/audio.ts` synthesises an original synthwave loop and all the sound effects with Web Audio, so there are no audio files. `build/pwa-plugin.ts` writes a service worker that precaches the build relative to its own scope, so the same build works at `/` or under any base path.
+
+## Verification
+
+- `npm test` (17 tests): prices rise when you buy and fall when you sell, buying and selling straight back always loses money, quotes match real costs, the hold and cash limits, pressure fading, prices staying sane over 50 days, events, interest, the borrowing cap, shipyard and bank rules, warehouses, scoring, travel and the day limit, every encounter choice across 400 seeded trips, and a greedy bot that makes money on every seed.
+- Headless Chromium (Playwright, `scripts/smoke.mjs`): title, new run, buy, map, travel, encounters, sell, bank, storage and the end screen at 1280×800 and at 375×740 with touch. No console errors and no sideways scroll at 375px.
+- A separate AI agent play-tested the live site in a browser (see below).
+- Not tested: real phones and how the music sounds on phone speakers.
+
+All rights reserved; source is public to read.

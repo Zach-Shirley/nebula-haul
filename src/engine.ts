@@ -1,0 +1,551 @@
+// Nebula Haul rules, kept apart from drawing. State is plain JSON so it can be saved and reloaded.
+import {
+  GOODS, GOOD, GOOD_IDS, PORTS, PORT, HOLD_LEVELS, HOLD_COSTS, ENGINE_LEVELS, ENGINE_COSTS, SHIELD_COSTS,
+  WAREHOUSE_COST, WAREHOUSE_SPACE, INTEREST, START_CASH, START_DEBT, MODES,
+  type GoodId, type PortId, type ModeId,
+} from './data';
+
+export type Stock = Record<GoodId, number>;
+
+export interface GameEvent {
+  id: number;
+  kind: 'shortage' | 'glut' | 'boom' | 'bust';
+  good: GoodId;
+  port: PortId | null; // null = the whole galaxy
+  mult: number;
+  start: number;       // first day it applies
+  end: number;         // last day it applies
+  text: string;
+}
+
+export interface Seen { day: number; buy: Stock; sell: Stock }
+
+export type Encounter =
+  | { kind: 'pirates'; strength: number }
+  | { kind: 'storm' }
+  | { kind: 'crate'; good: GoodId; qty: number; cash: number }
+  | { kind: 'trader'; good: GoodId; qty: number; price: number };
+
+export interface State {
+  v: 1;
+  mode: ModeId;
+  seed: number;
+  rng: number;
+  day: number;
+  maxDays: number;
+  port: PortId;
+  cash: number;
+  debt: number;
+  cargo: Stock;
+  paid: Stock;          // average price paid per unit in the hold
+  hold: number;         // upgrade levels
+  engine: number;
+  shields: number;
+  warehouses: Partial<Record<PortId, Stock>>;
+  jitter: Record<PortId, Stock>;
+  drift: Record<PortId, Stock>;    // log of slow random price drift
+  pressure: Record<PortId, Stock>; // short-term push from your own trading
+  prevRef: Record<PortId, Stock>;  // yesterday's reference price, for trend arrows
+  events: GameEvent[];
+  nextEventId: number;
+  seen: Partial<Record<PortId, Seen>>;
+  travel: { from: PortId; to: PortId; days: number } | null;
+  encounter: Encounter | null;
+  over: boolean;
+  stats: { trips: number; sold: number; profit: number; piratesBeaten: number; bestSale: number };
+}
+
+// ---------- RNG (mulberry32, state kept in the save) ----------
+export function rand(s: State): number {
+  let t = (s.rng = (s.rng + 0x6d2b79f5) | 0);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const randInt = (s: State, a: number, b: number) => a + Math.floor(rand(s) * (b - a + 1));
+const pick = <T>(s: State, arr: T[]): T => arr[Math.floor(rand(s) * arr.length)];
+function gauss(s: State): number {
+  const u = Math.max(1e-9, rand(s)), v = rand(s);
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+const emptyStock = (): Stock => Object.fromEntries(GOOD_IDS.map(g => [g, 0])) as Stock;
+const perPort = (f: () => Stock) => Object.fromEntries(PORTS.map(p => [p.id, f()])) as Record<PortId, Stock>;
+
+// ---------- Setup ----------
+export function newGame(mode: ModeId, seed = (Math.random() * 2 ** 31) | 0): State {
+  const s: State = {
+    v: 1, mode, seed, rng: seed, day: 1, maxDays: MODES[mode].days, port: 'nova',
+    cash: START_CASH, debt: START_DEBT, cargo: emptyStock(), paid: emptyStock(),
+    hold: 0, engine: 0, shields: 0, warehouses: {},
+    jitter: perPort(emptyStock), drift: perPort(emptyStock), pressure: perPort(emptyStock), prevRef: perPort(emptyStock),
+    events: [], nextEventId: 1, seen: {}, travel: null, encounter: null, over: false,
+    stats: { trips: 0, sold: 0, profit: 0, piratesBeaten: 0, bestSale: 0 },
+  };
+  for (const p of PORTS) for (const g of GOOD_IDS) {
+    s.jitter[p.id][g] = 0.9 + rand(s) * 0.2;
+    s.drift[p.id][g] = gauss(s) * 0.08;
+  }
+  for (const p of PORTS) for (const g of GOOD_IDS) s.prevRef[p.id][g] = refPrice(s, p.id, g);
+  // Start with one rumour so the news feed has something to say on day 1.
+  spawnEvent(s, 1);
+  // Day-one price board: you start knowing every market, and it goes stale as days pass.
+  for (const p of PORTS) record(s, p.id);
+  return s;
+}
+
+// ---------- Prices ----------
+export function eventMult(s: State, port: PortId, g: GoodId, day = s.day): number {
+  let m = 1;
+  for (const e of s.events) if (e.good === g && (e.port === null || e.port === port) && day >= e.start && day <= e.end) m *= e.mult;
+  return m;
+}
+/** The market price before your own buying and selling pushes it around. */
+export function refPrice(s: State, port: PortId, g: GoodId): number {
+  return GOOD[g].base * PORT[port].mult[g] * s.jitter[port][g] * Math.exp(s.drift[port][g]) * eventMult(s, port, g);
+}
+const unit = (s: State, port: PortId, g: GoodId, pressure: number) => refPrice(s, port, g) * Math.exp(0.35 * pressure);
+const toBuy = (u: number) => Math.max(1, Math.ceil(u * 1.04));
+const toSell = (u: number) => Math.max(1, Math.floor(u * 0.94));
+
+export const buyPrice = (s: State, g: GoodId, port: PortId = s.port) => toBuy(unit(s, port, g, s.pressure[port][g]));
+export const sellPrice = (s: State, g: GoodId, port: PortId = s.port) => toSell(unit(s, port, g, s.pressure[port][g]));
+
+/** Total cost of buying n units here. Each unit nudges the price up a little. */
+export function quoteBuy(s: State, g: GoodId, n: number, port: PortId = s.port): number {
+  let p = s.pressure[port][g], total = 0;
+  for (let i = 0; i < n; i++) { total += toBuy(unit(s, port, g, p)); p += 1 / GOOD[g].depth; }
+  return total;
+}
+/** Money from selling n units here. Each unit nudges the price down a little. */
+export function quoteSell(s: State, g: GoodId, n: number, port: PortId = s.port): number {
+  let p = s.pressure[port][g], total = 0;
+  for (let i = 0; i < n; i++) { total += toSell(unit(s, port, g, p)); p -= 1 / GOOD[g].depth; }
+  return total;
+}
+
+export const holdCap = (s: State) => HOLD_LEVELS[s.hold];
+export const holdUsed = (s: State) => GOOD_IDS.reduce((a, g) => a + s.cargo[g], 0);
+export const holdFree = (s: State) => holdCap(s) - holdUsed(s);
+
+export function maxBuy(s: State, g: GoodId): number {
+  let n = 0, p = s.pressure[s.port][g], cost = 0;
+  const free = holdFree(s);
+  while (n < free) {
+    const c = toBuy(unit(s, s.port, g, p));
+    if (cost + c > s.cash) break;
+    cost += c; n++; p += 1 / GOOD[g].depth;
+  }
+  return n;
+}
+
+export function buy(s: State, g: GoodId, n: number): boolean {
+  n = Math.floor(n);
+  if (n <= 0 || s.over || s.travel) return false;
+  if (n > holdFree(s)) return false;
+  const cost = quoteBuy(s, g, n);
+  if (cost > s.cash) return false;
+  s.cash -= cost;
+  s.paid[g] = (s.paid[g] * s.cargo[g] + cost) / (s.cargo[g] + n);
+  s.cargo[g] += n;
+  s.pressure[s.port][g] = Math.min(3, s.pressure[s.port][g] + n / GOOD[g].depth);
+  record(s);
+  return true;
+}
+
+export function sell(s: State, g: GoodId, n: number): number {
+  n = Math.floor(Math.min(n, s.cargo[g]));
+  if (n <= 0 || s.over || s.travel) return 0;
+  const got = quoteSell(s, g, n);
+  s.cash += got;
+  const profit = got - Math.round(s.paid[g] * n);
+  s.stats.profit += profit;
+  s.stats.sold += n;
+  s.stats.bestSale = Math.max(s.stats.bestSale, profit);
+  s.cargo[g] -= n;
+  if (s.cargo[g] === 0) s.paid[g] = 0;
+  s.pressure[s.port][g] = Math.max(-3, s.pressure[s.port][g] - n / GOOD[g].depth);
+  record(s);
+  return got;
+}
+
+/** Remember what the market looks like here, so the map can show it later. */
+export function record(s: State, port: PortId = s.port) {
+  const buyP = emptyStock(), sellP = emptyStock();
+  for (const g of GOOD_IDS) { buyP[g] = buyPrice(s, g, port); sellP[g] = sellPrice(s, g, port); }
+  s.seen[port] = { day: s.day, buy: buyP, sell: sellP };
+}
+
+/** -1, 0 or 1: did the market price move since yesterday? */
+export function trend(s: State, g: GoodId, port: PortId = s.port): number {
+  const now = refPrice(s, port, g), was = s.prevRef[port][g];
+  if (!was) return 0;
+  const r = now / was;
+  return r > 1.04 ? 1 : r < 0.96 ? -1 : 0;
+}
+
+// ---------- Events and news ----------
+const SHORT_TEXT: Record<GoodId, string> = {
+  gum: 'Everyone at {p} lost their gum in a bubble-blowing contest. Meteor Gum is in demand!',
+  melon: '{p} just discovered Moon Melon smoothies. Melon prices are soaring!',
+  ice: 'Heat wave at {p}! Comet Ice is selling for crazy prices.',
+  noodle: 'Noodle festival at {p}! They want every Space Noodle they can get.',
+  parts: 'A robot dance-off at {p} broke half the robots. Robot Parts wanted!',
+  crystal: 'Royal wedding at {p}. Glow Crystals are suddenly super pricey.',
+  maps: 'Explorers at {p} are buying up every Star Map in sight.',
+};
+const GLUT_TEXT: Record<GoodId, string> = {
+  gum: 'A gum factory exploded at {p} (nobody hurt, very sticky). Meteor Gum is dirt cheap.',
+  melon: 'Giant melon harvest at {p}. Moon Melons on clearance!',
+  ice: 'A comet crashed near {p}. Comet Ice is basically free.',
+  noodle: '{p} has way too many noodles. Space Noodle fire sale!',
+  parts: 'Robot factory at {p} went into overdrive. Robot Parts are cheap!',
+  crystal: 'New crystal cave found at {p}. Glow Crystals are cheap for now.',
+  maps: 'A map maker at {p} printed a million Star Maps by mistake. Cheap maps!',
+};
+const BOOM_TEXT: Record<GoodId, string> = {
+  gum: 'Meteor Gum is the hottest snack in the galaxy right now!',
+  melon: 'A famous space chef says Moon Melons are the best. Prices up everywhere!',
+  ice: 'Galaxy-wide slushie craze! Comet Ice is up everywhere.',
+  noodle: 'A Space Noodles video went viral. Noodle prices up everywhere!',
+  parts: 'Robot pets are trending. Robot Parts up all over the galaxy!',
+  crystal: 'Glow Crystals are the new fashion. Prices up everywhere!',
+  maps: 'Treasure hunt season! Star Maps are worth more everywhere.',
+};
+const BUST_TEXT: Record<GoodId, string> = {
+  gum: 'Scientists say Meteor Gum makes your teeth glow. Gum prices drop everywhere.',
+  melon: 'Too many melons galaxy-wide. Moon Melon prices are falling.',
+  ice: 'Cold snap across the galaxy. Nobody wants Comet Ice right now.',
+  noodle: 'Everyone is on a noodle diet. Space Noodle prices down everywhere.',
+  parts: 'Robots got a software update and stopped breaking. Robot Parts are down.',
+  crystal: 'Fake crystals flood the markets. Glow Crystal prices are down.',
+  maps: 'A free map app came out. Star Map prices drop everywhere.',
+};
+
+export function spawnEvent(s: State, minLead = 0) {
+  const active = s.events.filter(e => e.end >= s.day);
+  if (active.length >= 4) return;
+  const roll = rand(s);
+  const kind: GameEvent['kind'] = roll < 0.4 ? 'shortage' : roll < 0.7 ? 'glut' : roll < 0.87 ? 'boom' : 'bust';
+  const good = pick(s, GOODS).id;
+  const port = kind === 'shortage' || kind === 'glut' ? pick(s, PORTS).id : null;
+  if (active.some(e => e.good === good && e.port === port)) return;
+  const mult = kind === 'shortage' ? 2 + rand(s) * 0.7 : kind === 'glut' ? 0.38 + rand(s) * 0.15 : kind === 'boom' ? 1.45 + rand(s) * 0.25 : 0.6 + rand(s) * 0.1;
+  const start = s.day + randInt(s, minLead, 2);
+  const end = start + randInt(s, 2, 4);
+  const tpl = { shortage: SHORT_TEXT, glut: GLUT_TEXT, boom: BOOM_TEXT, bust: BUST_TEXT }[kind][good];
+  const text = tpl.replace('{p}', port ? PORT[port].name : '');
+  s.events.push({ id: s.nextEventId++, kind, good, port, mult, start, end, text });
+}
+
+export interface NewsItem { text: string; status: 'rumor' | 'now' ; days: number; event: GameEvent }
+export function news(s: State): NewsItem[] {
+  return s.events
+    .filter(e => e.end >= s.day)
+    .map(e => e.start > s.day
+      ? { text: e.text, status: 'rumor' as const, days: e.start - s.day, event: e }
+      : { text: e.text, status: 'now' as const, days: e.end - s.day + 1, event: e })
+    .sort((a, b) => (a.status === b.status ? a.days - b.days : a.status === 'now' ? -1 : 1));
+}
+
+// ---------- Time ----------
+export function advanceDay(s: State) {
+  for (const p of PORTS) for (const g of GOOD_IDS) s.prevRef[p.id][g] = refPrice(s, p.id, g);
+  s.day++;
+  if (s.debt > 0) s.debt = Math.ceil(s.debt * (1 + INTEREST));
+  for (const p of PORTS) for (const g of GOOD_IDS) {
+    s.pressure[p.id][g] *= 0.55;
+    if (Math.abs(s.pressure[p.id][g]) < 0.01) s.pressure[p.id][g] = 0;
+    s.drift[p.id][g] = s.drift[p.id][g] * 0.85 + gauss(s) * p.volatility;
+    s.drift[p.id][g] = Math.max(-0.5, Math.min(0.5, s.drift[p.id][g]));
+  }
+  if (rand(s) < 0.5) spawnEvent(s, 1);
+  if (rand(s) < 0.2) spawnEvent(s, 0);
+  s.events = s.events.filter(e => e.end >= s.day - 1);
+}
+
+export const daysLeft = (s: State) => s.maxDays - s.day;
+
+export function distance(a: PortId, b: PortId) {
+  const A = PORT[a], B = PORT[b];
+  return Math.hypot(A.x - B.x, A.y - B.y);
+}
+export function travelDays(s: State, to: PortId, from: PortId = s.port): number {
+  if (to === from) return 0;
+  return Math.max(1, Math.round((distance(from, to) / 20) * ENGINE_LEVELS[s.engine]));
+}
+export function canTravel(s: State, to: PortId) {
+  return !s.over && !s.travel && to !== s.port && travelDays(s, to) <= daysLeft(s);
+}
+/** Chance (0..1) that something happens on the way. */
+export function tripRisk(s: State, to: PortId, from: PortId = s.port) {
+  const d = travelDays(s, to, from);
+  return Math.min(0.75, 0.1 + (PORT[from].danger + PORT[to].danger) * 0.8 + 0.04 * d);
+}
+export function dangerLabel(s: State, to: PortId): 'Low' | 'Medium' | 'High' {
+  const pirates = (PORT[s.port].danger + PORT[to].danger) / 2;
+  return pirates >= 0.17 ? 'High' : pirates >= 0.1 ? 'Medium' : 'Low';
+}
+
+/** Leave port. Days pass, then maybe something happens on the way. Call arrive() once the encounter is settled. */
+export function depart(s: State, to: PortId): Encounter | null {
+  if (!canTravel(s, to)) return null;
+  const days = travelDays(s, to);
+  s.travel = { from: s.port, to, days };
+  for (let i = 0; i < days; i++) advanceDay(s);
+  s.encounter = rollEncounter(s, to);
+  return s.encounter;
+}
+
+function rollEncounter(s: State, to: PortId): Encounter | null {
+  const from = s.travel!.from;
+  if (rand(s) >= tripRisk(s, to, from)) return null;
+  const danger = (PORT[from].danger + PORT[to].danger) / 2;
+  const wPirate = 1.6 + danger * 12, wStorm = 1.6, wCrate = 1.2, wTrader = 1;
+  let r = rand(s) * (wPirate + wStorm + wCrate + wTrader);
+  const loaded = holdUsed(s) > 0 || s.cash > 200;
+  if ((r -= wPirate) < 0) return loaded ? { kind: 'pirates', strength: Math.min(4, 1 + Math.floor(rand(s) * 2 + danger * 6 + s.day / 25)) } : null;
+  if ((r -= wStorm) < 0) return holdUsed(s) > 0 ? { kind: 'storm' } : null;
+  if ((r -= wCrate) < 0) {
+    const g = pick(s, GOODS.slice(0, 6)).id;
+    const qty = Math.min(holdFree(s), randInt(s, 3, 10) * (g === 'crystal' ? 1 : g === 'parts' ? 2 : 4));
+    return { kind: 'crate', good: g, qty: Math.max(0, Math.round(qty / (g === 'crystal' ? 3 : 1))), cash: randInt(s, 60, 220) };
+  }
+  const g = pick(s, GOODS).id;
+  const price = Math.max(1, Math.round(GOOD[g].base * (0.5 + rand(s) * 0.15)));
+  const qty = Math.max(1, Math.round(randInt(s, 4, 12) * (90 / Math.max(90, GOOD[g].base)) * 3));
+  return { kind: 'trader', good: g, qty: Math.min(qty, 40), price };
+}
+
+export interface Choice { id: string; label: string; detail: string; odds?: number; disabled?: boolean }
+
+export function encounterChoices(s: State): Choice[] {
+  const e = s.encounter;
+  if (!e) return [];
+  switch (e.kind) {
+    case 'pirates': {
+      const flee = fleeOdds(s, e.strength), fight = fightOdds(s, e.strength);
+      const hasCargo = holdUsed(s) > 0;
+      return [
+        { id: 'pay', label: 'Pay them off', detail: hasCargo ? 'Hand over about a third of your cargo. Safe.' : `Hand over ${payCash(s)} credits. Safe.` },
+        { id: 'flee', label: 'Hit the boosters', detail: 'Escape cleanly, or lose almost half your cargo. Engines help.', odds: flee },
+        { id: 'fight', label: 'Fight back', detail: 'Win loot, or lose half your cargo and pay for repairs. Shields help.', odds: fight },
+      ];
+    }
+    case 'storm': {
+      const lossPct = Math.round(stormLoss(s) * 100);
+      return [
+        { id: 'push', label: 'Push through', detail: `Each crate has a ${lossPct}% chance to fly away. Shields help.` },
+        { id: 'around', label: 'Go around', detail: 'Safe, but it costs 1 extra day.', disabled: daysLeft(s) < 1 },
+      ];
+    }
+    case 'crate':
+      return [{ id: 'grab', label: 'Grab it!', detail: e.qty > 0 ? `${e.qty} ${GOOD[e.good].name} + ${e.cash} credits` : `${e.cash} credits (no room for the cargo)` }];
+    case 'trader': {
+      const n = Math.min(e.qty, holdFree(s), Math.floor(s.cash / e.price));
+      return [
+        { id: 'deal', label: n > 0 ? `Buy ${n} for ${n * e.price}` : 'Buy', detail: `${e.price} each (normally about ${GOOD[e.good].base}).`, disabled: n <= 0 },
+        { id: 'pass', label: 'No thanks', detail: 'Keep flying.' },
+      ];
+    }
+  }
+}
+
+export const fleeOdds = (s: State, str: number) => clamp(0.32 + 0.17 * s.engine - 0.06 * (str - 1), 0.1, 0.9);
+export const fightOdds = (s: State, str: number) => clamp(0.22 + 0.2 * s.shields - 0.07 * (str - 1), 0.08, 0.9);
+export const stormLoss = (s: State) => Math.max(0.03, 0.28 - 0.08 * s.shields);
+const payCash = (s: State) => Math.max(50, Math.round(s.cash * 0.2));
+function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b, v)); }
+
+function loseCargo(s: State, frac: number): string[] {
+  const lost: string[] = [];
+  for (const g of GOOD_IDS) {
+    const n = Math.ceil(s.cargo[g] * frac - 1e-9);
+    if (n > 0 && s.cargo[g] > 0) { s.cargo[g] -= n; lost.push(`${n} ${GOOD[g].name}`); if (!s.cargo[g]) s.paid[g] = 0; }
+  }
+  return lost;
+}
+function addCargo(s: State, g: GoodId, n: number, price: number) {
+  if (n <= 0) return;
+  s.paid[g] = (s.paid[g] * s.cargo[g] + price * n) / (s.cargo[g] + n);
+  s.cargo[g] += n;
+}
+
+export interface Outcome { good: boolean; title: string; text: string }
+
+export function resolveEncounter(s: State, choice: string): Outcome {
+  const e = s.encounter;
+  if (!e) return { good: true, title: 'Clear skies', text: '' };
+  const c = encounterChoices(s).find(x => x.id === choice);
+  if (!c || c.disabled) return { good: false, title: '', text: 'You cannot do that.' };
+  let out: Outcome;
+  switch (e.kind) {
+    case 'pirates': {
+      if (choice === 'pay') {
+        if (holdUsed(s) > 0) {
+          const lost = loseCargo(s, 0.33);
+          out = { good: false, title: 'Paid off', text: `The pirates grab ${lost.join(', ')} and wave goodbye.` };
+        } else {
+          const p = Math.min(s.cash, payCash(s));
+          s.cash -= p;
+          out = { good: false, title: 'Paid off', text: `You hand over ${p} credits. The pirates zoom away.` };
+        }
+      } else if (choice === 'flee') {
+        if (rand(s) < fleeOdds(s, e.strength)) out = { good: true, title: 'Got away!', text: 'Your boosters roar and the pirates eat your space dust.' };
+        else {
+          const lost = loseCargo(s, 0.45);
+          if (!lost.length) { const p = Math.min(s.cash, payCash(s)); s.cash -= p; lost.push(`${p} credits`); }
+          out = { good: false, title: 'Caught!', text: `They catch up and take ${lost.join(', ')}.` };
+        }
+      } else {
+        if (rand(s) < fightOdds(s, e.strength)) {
+          const loot = Math.round(randInt(s, 150, 420) * (1 + s.day / 12) * (0.8 + e.strength * 0.25));
+          s.cash += loot;
+          s.stats.piratesBeaten++;
+          out = { good: true, title: 'Victory!', text: `The pirates flee and drop ${loot} credits of loot.` };
+        } else {
+          const lost = loseCargo(s, 0.5);
+          const fee = Math.min(s.cash, Math.round(s.cash * 0.15));
+          s.cash -= fee;
+          out = { good: false, title: 'Defeated', text: `They take ${lost.length ? lost.join(', ') : 'nothing'}, and repairs cost ${fee} credits.` };
+        }
+      }
+      break;
+    }
+    case 'storm': {
+      if (choice === 'around') {
+        advanceDay(s);
+        if (s.travel) s.travel.days++;
+        out = { good: true, title: 'Safe detour', text: 'You fly the long way round. It costs a day, but every crate is safe.' };
+      } else {
+        const p = stormLoss(s), lost: string[] = [];
+        for (const g of GOOD_IDS) {
+          let n = 0;
+          for (let i = 0; i < s.cargo[g]; i++) if (rand(s) < p) n++;
+          if (n) { s.cargo[g] -= n; lost.push(`${n} ${GOOD[g].name}`); if (!s.cargo[g]) s.paid[g] = 0; }
+        }
+        out = lost.length
+          ? { good: false, title: 'Bumpy ride', text: `The storm knocks loose ${lost.join(', ')}.` }
+          : { good: true, title: 'Not a scratch!', text: 'You ride the storm out without losing a single crate.' };
+      }
+      break;
+    }
+    case 'crate': {
+      const n = Math.min(e.qty, holdFree(s));
+      addCargo(s, e.good, n, 0);
+      s.cash += e.cash;
+      out = { good: true, title: 'Lucky find!', text: n > 0 ? `You pull in ${n} ${GOOD[e.good].name} and ${e.cash} credits.` : `You grab ${e.cash} credits.` };
+      break;
+    }
+    case 'trader': {
+      if (choice === 'deal') {
+        const n = Math.min(e.qty, holdFree(s), Math.floor(s.cash / e.price));
+        s.cash -= n * e.price;
+        addCargo(s, e.good, n, e.price);
+        out = { good: true, title: 'Deal!', text: `You load ${n} ${GOOD[e.good].name} for ${n * e.price} credits.` };
+      } else out = { good: true, title: 'No deal', text: 'The trader shrugs and drifts off.' };
+      break;
+    }
+  }
+  s.encounter = null;
+  return out;
+}
+
+export function arrive(s: State) {
+  if (!s.travel || s.encounter) return;
+  s.port = s.travel.to;
+  s.travel = null;
+  s.stats.trips++;
+  record(s);
+}
+
+export function wait(s: State): boolean {
+  if (s.over || s.travel || daysLeft(s) < 1) return false;
+  advanceDay(s);
+  record(s);
+  return true;
+}
+
+// ---------- Shipyard ----------
+export type UpgradeId = 'hold' | 'engine' | 'shields';
+export function upgradeCost(s: State, u: UpgradeId): number | null {
+  const lvl = s[u], costs = u === 'hold' ? HOLD_COSTS : u === 'engine' ? ENGINE_COSTS : SHIELD_COSTS;
+  return lvl + 1 < costs.length ? costs[lvl + 1] : null;
+}
+export function upgradeMax(u: UpgradeId) { return (u === 'hold' ? HOLD_COSTS : u === 'engine' ? ENGINE_COSTS : SHIELD_COSTS).length - 1; }
+export function upgrade(s: State, u: UpgradeId): boolean {
+  const c = upgradeCost(s, u);
+  if (c === null || c > s.cash || !PORT[s.port].shipyard || s.travel) return false;
+  s.cash -= c;
+  s[u]++;
+  return true;
+}
+
+// ---------- Bank ----------
+export function netWorth(s: State) {
+  return s.cash + cargoValue(s) - s.debt;
+}
+export function cargoValue(s: State) {
+  return GOOD_IDS.reduce((a, g) => a + quoteSell(s, g, s.cargo[g]), 0);
+}
+export function borrowLimit(s: State) {
+  const room = 2500 + Math.floor((s.cash + cargoValue(s)) * 0.5) - s.debt;
+  return Math.max(0, Math.floor(room / 100) * 100);
+}
+export function borrow(s: State, amt: number): boolean {
+  amt = Math.floor(amt);
+  if (amt <= 0 || amt > borrowLimit(s) || !PORT[s.port].bank || s.travel) return false;
+  s.cash += amt; s.debt += amt;
+  return true;
+}
+export function repay(s: State, amt: number): boolean {
+  amt = Math.floor(Math.min(amt, s.debt, s.cash));
+  if (amt <= 0 || !PORT[s.port].bank || s.travel) return false;
+  s.cash -= amt; s.debt -= amt;
+  return true;
+}
+
+// ---------- Warehouses ----------
+export const warehouseUsed = (s: State, p: PortId = s.port) => { const w = s.warehouses[p]; return w ? GOOD_IDS.reduce((a, g) => a + w[g], 0) : 0; };
+export function buyWarehouse(s: State): boolean {
+  if (s.warehouses[s.port] || s.cash < WAREHOUSE_COST || s.travel) return false;
+  s.cash -= WAREHOUSE_COST;
+  s.warehouses[s.port] = emptyStock();
+  return true;
+}
+export function store(s: State, g: GoodId, n: number): boolean {
+  const w = s.warehouses[s.port];
+  n = Math.floor(Math.min(n, s.cargo[g], WAREHOUSE_SPACE - warehouseUsed(s)));
+  if (!w || n <= 0 || s.travel) return false;
+  w[g] += n; s.cargo[g] -= n;
+  if (!s.cargo[g]) s.paid[g] = 0;
+  return true;
+}
+export function take(s: State, g: GoodId, n: number): boolean {
+  const w = s.warehouses[s.port];
+  if (!w) return false;
+  n = Math.floor(Math.min(n, w[g], holdFree(s)));
+  if (n <= 0 || s.travel) return false;
+  // Stored goods lose track of what you paid; they count as costing today's market price.
+  addCargo(s, g, n, sellPrice(s, g));
+  w[g] -= n;
+  return true;
+}
+
+// ---------- End ----------
+export interface Score { cash: number; cargo: number; stored: number; debt: number; total: number }
+/** What the run is worth: cash, plus cargo and warehouse goods sold where they sit, minus debt. */
+export function score(s: State): Score {
+  const cargo = cargoValue(s);
+  let stored = 0;
+  for (const p of PORTS) {
+    const w = s.warehouses[p.id];
+    if (w) for (const g of GOOD_IDS) stored += quoteSell(s, g, w[g], p.id);
+  }
+  return { cash: s.cash, cargo, stored, debt: s.debt, total: s.cash + cargo + stored - s.debt };
+}
+export function finish(s: State): Score {
+  const sc = score(s);
+  s.over = true;
+  return sc;
+}

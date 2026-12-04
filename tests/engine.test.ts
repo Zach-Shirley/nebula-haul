@@ -1,0 +1,218 @@
+import { describe, it, expect } from 'vitest';
+import * as E from '../src/engine';
+import { GOOD_IDS, PORTS, HOLD_LEVELS, START_CASH, START_DEBT, type PortId, type GoodId } from '../src/data';
+
+describe('markets', () => {
+  it('buying pushes the price up and selling pushes it down', () => {
+    const s = E.newGame('classic', 42);
+    const before = E.buyPrice(s, 'melon');
+    expect(E.buy(s, 'melon', 15)).toBe(true);
+    expect(E.buyPrice(s, 'melon')).toBeGreaterThan(before);
+    const sellBefore = E.sellPrice(s, 'melon');
+    E.sell(s, 'melon', 15);
+    expect(E.sellPrice(s, 'melon')).toBeLessThan(sellBefore);
+  });
+
+  it('buying then selling straight back loses money (no free loops)', () => {
+    for (let seed = 1; seed < 30; seed++) {
+      const s = E.newGame('classic', seed);
+      for (const g of GOOD_IDS) {
+        const n = Math.min(5, E.maxBuy(s, g));
+        if (!n) continue;
+        const cash = s.cash;
+        E.buy(s, g, n); E.sell(s, g, n);
+        expect(s.cash).toBeLessThan(cash);
+      }
+    }
+  });
+
+  it('quotes match what a trade actually costs', () => {
+    const s = E.newGame('classic', 7);
+    const q = E.quoteBuy(s, 'ice', 10), cash = s.cash;
+    E.buy(s, 'ice', 10);
+    expect(cash - s.cash).toBe(q);
+  });
+
+  it('maxBuy respects cash and hold space', () => {
+    const s = E.newGame('classic', 3);
+    const n = E.maxBuy(s, 'gum');
+    expect(n).toBe(HOLD_LEVELS[0]);
+    expect(E.buy(s, 'gum', n + 1)).toBe(false);
+    const m = E.maxBuy(s, 'maps');
+    expect(E.quoteBuy(s, 'maps', m)).toBeLessThanOrEqual(START_CASH);
+    expect(E.quoteBuy(s, 'maps', m + 1)).toBeGreaterThan(START_CASH);
+  });
+
+  it('own pressure fades over a few days', () => {
+    const s = E.newGame('classic', 9);
+    E.buy(s, 'gum', 20);
+    const p = s.pressure.nova.gum;
+    for (let i = 0; i < 5; i++) E.advanceDay(s);
+    expect(Math.abs(s.pressure.nova.gum)).toBeLessThan(p * 0.1);
+  });
+
+  it('prices stay in a sane range over a marathon', () => {
+    const s = E.newGame('marathon', 11);
+    for (let d = 0; d < 49; d++) {
+      E.advanceDay(s);
+      for (const p of PORTS) for (const g of GOOD_IDS) {
+        const r = E.refPrice(s, p.id, g);
+        expect(r).toBeGreaterThan(0);
+        expect(Number.isFinite(r)).toBe(true);
+      }
+    }
+  });
+
+  it('events show up in the news and change prices', () => {
+    const s = E.newGame('classic', 5);
+    s.events = [{ id: 99, kind: 'shortage', good: 'ice', port: 'nova', mult: 2.5, start: s.day, end: s.day + 2, text: 'x' }];
+    const withEvent = E.refPrice(s, 'nova', 'ice');
+    s.events = [];
+    expect(withEvent / E.refPrice(s, 'nova', 'ice')).toBeCloseTo(2.5);
+    for (let i = 0; i < 10; i++) E.advanceDay(s);
+    expect(E.news(s).length).toBeGreaterThan(0);
+  });
+});
+
+describe('money', () => {
+  it('debt grows 3% a day and can be repaid at a bank', () => {
+    const s = E.newGame('classic', 1);
+    expect(s.debt).toBe(START_DEBT);
+    E.advanceDay(s);
+    expect(s.debt).toBe(1030);
+    expect(E.repay(s, 1030)).toBe(true);
+    expect(s.debt).toBe(0);
+  });
+
+  it('borrowing is capped', () => {
+    const s = E.newGame('classic', 1);
+    const lim = E.borrowLimit(s);
+    expect(lim).toBeGreaterThan(0);
+    expect(E.borrow(s, lim + 100)).toBe(false);
+    expect(E.borrow(s, lim)).toBe(true);
+    expect(E.borrowLimit(s)).toBeLessThan(lim);
+  });
+
+  it('no bank at Rustbucket Rift', () => {
+    const s = E.newGame('classic', 1);
+    s.port = 'rust';
+    expect(E.borrow(s, 100)).toBe(false);
+  });
+
+  it('upgrades cost money and need a shipyard', () => {
+    const s = E.newGame('classic', 1);
+    s.cash = 100000;
+    expect(E.upgrade(s, 'hold')).toBe(true);
+    expect(E.holdCap(s)).toBe(HOLD_LEVELS[1]);
+    s.port = 'moss';
+    expect(E.upgrade(s, 'engine')).toBe(false);
+    s.port = 'cinder';
+    expect(E.upgrade(s, 'engine')).toBe(true);
+    const d = E.travelDays({ ...s, engine: 0 } as E.State, 'glitter');
+    expect(E.travelDays(s, 'glitter')).toBeLessThanOrEqual(d);
+  });
+
+  it('warehouses store and return goods', () => {
+    const s = E.newGame('classic', 1);
+    s.cash = 10000;
+    E.buy(s, 'gum', 10);
+    expect(E.buyWarehouse(s)).toBe(true);
+    expect(E.store(s, 'gum', 10)).toBe(true);
+    expect(s.cargo.gum).toBe(0);
+    expect(E.score(s).stored).toBeGreaterThan(0);
+    expect(E.take(s, 'gum', 4)).toBe(true);
+    expect(s.cargo.gum).toBe(4);
+  });
+
+  it('score is cash plus goods minus debt', () => {
+    const s = E.newGame('classic', 2);
+    const sc = E.score(s);
+    expect(sc.total).toBe(START_CASH - START_DEBT);
+  });
+});
+
+describe('travel', () => {
+  it('trips take days and cannot run past the end', () => {
+    const s = E.newGame('quick', 4);
+    const d = E.travelDays(s, 'moss');
+    E.depart(s, 'moss');
+    if (s.encounter) E.resolveEncounter(s, E.encounterChoices(s).find(c => !c.disabled)!.id);
+    E.arrive(s);
+    expect(s.port).toBe('moss');
+    expect(s.day).toBeGreaterThanOrEqual(1 + d);
+    s.day = s.maxDays;
+    expect(E.canTravel(s, 'nova')).toBe(false);
+    expect(E.wait(s)).toBe(false);
+  });
+
+  it('every encounter choice resolves cleanly', () => {
+    let seen = new Set<string>();
+    for (let seed = 1; seed < 400; seed++) {
+      const s = E.newGame('classic', seed);
+      E.buy(s, 'ice', 10);
+      const to = (['rust', 'glitter', 'cinder'] as PortId[])[seed % 3];
+      const enc = E.depart(s, to);
+      if (!enc) { E.arrive(s); continue; }
+      seen.add(enc.kind);
+      const choices = E.encounterChoices(s).filter(c => !c.disabled);
+      const c = choices[seed % choices.length];
+      const out = E.resolveEncounter(s, c.id);
+      expect(out.text.length).toBeGreaterThan(0);
+      expect(s.cash).toBeGreaterThanOrEqual(0);
+      for (const g of GOOD_IDS) expect(s.cargo[g]).toBeGreaterThanOrEqual(0);
+      expect(E.holdUsed(s)).toBeLessThanOrEqual(E.holdCap(s));
+      E.arrive(s);
+      expect(s.port).toBe(to);
+    }
+    expect([...seen].sort()).toEqual(['crate', 'pirates', 'storm', 'trader']);
+  });
+});
+
+// A simple greedy trader: buy what sells best somewhere else, using true prices.
+function playBot(seed: number, mode: 'quick' | 'classic' = 'classic') {
+  const s = E.newGame(mode, seed);
+  while (!s.over) {
+    for (const g of GOOD_IDS) if (s.cargo[g]) E.sell(s, g, s.cargo[g]);
+    if (s.debt && s.cash > s.debt + 800) E.repay(s, s.debt);
+    if (s.cash > 6000 && E.upgradeCost(s, 'hold') !== null && E.upgradeCost(s, 'hold')! < s.cash * 0.4) E.upgrade(s, 'hold');
+    let best: { to: PortId; g: GoodId; gain: number } | null = null;
+    for (const p of PORTS) {
+      if (!E.canTravel(s, p.id)) continue;
+      for (const g of GOOD_IDS) {
+        const n = E.maxBuy(s, g);
+        if (!n) continue;
+        const gain = (E.quoteSell(s, g, n, p.id) - E.quoteBuy(s, g, n)) / E.travelDays(s, p.id);
+        if (!best || gain > best.gain) best = { to: p.id, g, gain };
+      }
+    }
+    if (!best || best.gain <= 0) { if (!E.wait(s)) break; continue; }
+    E.buy(s, best.g, E.maxBuy(s, best.g));
+    E.depart(s, best.to);
+    if (s.encounter) {
+      const ch = E.encounterChoices(s).filter(c => !c.disabled);
+      E.resolveEncounter(s, (ch.find(c => c.id === 'grab' || c.id === 'pay' || c.id === 'around' || c.id === 'pass') ?? ch[0]).id);
+    }
+    E.arrive(s);
+  }
+  for (const g of GOOD_IDS) if (s.cargo[g]) E.sell(s, g, s.cargo[g]);
+  return E.finish(s).total;
+}
+
+describe('balance', () => {
+  it('a sensible trader makes real money in a classic run', () => {
+    const scores = Array.from({ length: 20 }, (_, i) => playBot(i + 1));
+    scores.sort((a, b) => a - b);
+    const median = scores[10];
+    // eslint-disable-next-line no-console
+    console.log('bot classic scores', scores.join(', '));
+    expect(median).toBeGreaterThan(8000);
+    expect(median).toBeLessThan(2_000_000);
+  });
+
+  it('a quick run is still winnable', () => {
+    const scores = Array.from({ length: 20 }, (_, i) => playBot(i + 100, 'quick')).sort((a, b) => a - b);
+    // eslint-disable-next-line no-console
+    console.log('bot quick scores', scores.join(', '));
+    expect(scores[10]).toBeGreaterThan(1500);
+  });
+});
