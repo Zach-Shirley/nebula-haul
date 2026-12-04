@@ -90,13 +90,14 @@ const modalOpen = () => $('#modal').classList.contains('show');
 function showTitle() {
   S = null;
   closeModal();
+  document.querySelectorAll('.confetti').forEach(c => c.remove());
   const saved = loadSave();
   const sc = scores();
   const best = (m: ModeId) => sc[m]?.[0]?.score;
   app.innerHTML = `
   <section class="title">
     <div class="title-art">${planet('glitter', 150)}<div class="ship-icon">🚀</div></div>
-    <h1 class="logo">Nebula <span>Haul</span></h1>
+    <h1 class="logo">Space Cargo <span>Trader</span></h1>
     <p class="tag">Buy low. Fly fast. Sell high. Get rich before the days run out.</p>
     ${saved ? `<button class="btn primary big" id="continue">Continue · Day ${saved.day}/${saved.maxDays}</button>` : ''}
     <div class="modes">
@@ -117,7 +118,7 @@ function showTitle() {
     </div>
     <p class="fine">A fictional space economy. No real money, ever.</p>
   </section>`;
-  $('#continue')?.addEventListener('click', () => { unlock(); sfx('click'); S = saved; enterGame(); });
+  $('#continue')?.addEventListener('click', () => { unlock(); sfx('click'); S = saved; enterGame(); resumeTrip(); });
   app.querySelectorAll<HTMLElement>('[data-mode]').forEach(b => b.onclick = () => startRun(b.dataset.mode as ModeId));
   $('#how').onclick = () => { unlock(); sfx('click'); showHow(); };
   $('#hs').onclick = () => { unlock(); sfx('click'); showScores(); };
@@ -214,8 +215,13 @@ function render() {
   $('#news').innerHTML = `<h3>📡 Galaxy News</h3>${items.length ? `<ul>${items.slice(0, 4).map(n => `
     <li class="${n.status}"><span class="badge">${n.status === 'rumor' ? `Rumor · in ${n.days}d` : `Now · ${n.days}d left`}</span>${esc(n.text)}</li>`).join('')}</ul>`
     : '<p class="dim">Quiet day in the galaxy.</p>'}
+    ${E.isBroke(s) ? `<div class="broke"><p>😬 <b>You're out of credits</b> and have nothing to sell.</p><button class="btn primary small" id="rescue">${s.rescued ? 'End this run' : 'Call Space Rescue (+500, added to debt)'}</button></div>` : ''}
     ${left <= 3 ? `<p class="warnline">${left === 0 ? '🏁 Last day! Sell up, then finish your run.' : `⏳ ${left} day${left > 1 ? 's' : ''} left. Anything still in your hold is sold for you at the end.`}</p>` : ''}`;
 
+  $('#rescue')?.addEventListener('click', () => {
+    if (s.rescued) { confirmFinish(); return; }
+    E.rescue(s); sfx('cash'); render(); toast('Space Rescue tows you a 500 credit loan. Spend it wisely!', 'good');
+  });
   renderMarket();
 
   const last = left === 0;
@@ -251,7 +257,7 @@ function renderMarket() {
           <small>${own ? `You have <b>${own}</b> · paid ${fmt(s.paid[g.id])}` : 'You have 0'}</small></div>
         <div class="prices"><span class="bp">${cr(b)}</span><span class="sp ${pl}">sell ${fmt(sp)}</span>
           ${tr ? `<span class="tr ${tr > 0 ? 'up' : 'down'}">${tr > 0 ? '▲' : '▼'}</span>` : ''}</div>
-        <div class="gbtns"><button class="mini buy" data-buy="${g.id}" ${canBuy ? '' : 'disabled'}>Buy</button><button class="mini sell" data-sell="${g.id}" ${own ? '' : 'disabled'}>Sell</button></div>
+        <div class="gbtns"><button class="mini buy ${canBuy ? '' : 'dimmed'}" data-buy="${g.id}">Buy</button><button class="mini sell" data-sell="${g.id}" ${own ? '' : 'disabled'}>Sell</button></div>
       </div>`;
     }).join('')}</div>`;
   $('#market').querySelectorAll<HTMLElement>('.good').forEach(r => r.onclick = ev2 => {
@@ -344,7 +350,7 @@ function showMap(initial?: PortId) {
       <defs>${PORTS.map(p => `<radialGradient id="pg-${p.id}" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="${p.colors[0]}"/><stop offset=".55" stop-color="${p.colors[1]}"/><stop offset="1" stop-color="${p.colors[2]}"/></radialGradient>`).join('')}</defs>
       ${others.map(p => {
         const ok = E.canTravel(s, p.id), d = E.travelDays(s, p.id);
-        const mx = (here.x + p.x) / 2, my = (here.y + p.y) / 2;
+        const mx = here.x + (p.x - here.x) * 0.6, my = here.y + (p.y - here.y) * 0.6;
         return `<line x1="${here.x}" y1="${here.y}" x2="${p.x}" y2="${p.y}" class="route ${target === p.id ? 'on' : ''} ${ok ? '' : 'off'}"/>
           <g class="dlabel ${target === p.id ? 'on' : ''}"><rect x="${mx - 5}" y="${my - 3.4}" width="10" height="6.8" rx="3.4"/><text x="${mx}" y="${my + 1.6}">${d}d</text></g>`;
       }).join('')}
@@ -364,6 +370,7 @@ function showMap(initial?: PortId) {
       panel = `
         <div class="dest-head">${planet(target, 52)}<div><h3>${t.name}</h3>
           <p class="dim">${d} day${d > 1 ? 's' : ''} · arrive day ${s.day + d} · pirates <b class="risk-${risk}">${risk}</b>${t.shipyard ? ' · 🛠️' : ''}${t.bank ? ' · 🏦' : ''}</p></div></div>
+        <button class="btn primary big" id="launch" data-autofocus ${ok ? '' : 'disabled'}>${ok ? `Launch to ${t.name} 🚀` : 'Not enough days left'}</button>
         ${evs.length ? `<div class="dest-news">${evs.slice(0, 2).map(n => `<span class="${n.status}">${n.status === 'rumor' ? `Rumor (in ${n.days}d)` : 'Now'}: ${esc(n.text)}</span>`).join('')}</div>` : ''}
         <table class="cmp"><thead><tr><th>Good</th><th>Buy here</th><th>Sells there</th><th></th></tr></thead><tbody>
         ${GOODS.map(g => {
@@ -374,7 +381,7 @@ function showMap(initial?: PortId) {
             <td class="${(ownGain ?? gain) > 0 ? 'pos' : 'neg'}">${thereS === undefined ? '' : `${(ownGain ?? gain) > 0 ? '+' : '−'}${fmt(Math.abs(ownGain ?? gain))}`}</td></tr>`;
         }).join('')}</tbody></table>
         <p class="fine">Prices there as of day ${seen?.day ?? '?'}${seen && seen.day < s.day ? ' (they may have changed)' : ''}.</p>
-        <button class="btn primary big" id="launch" data-autofocus ${ok ? '' : 'disabled'}>${ok ? `Launch to ${t.name} 🚀` : 'Not enough days left'}</button>`;
+        `;
     }
     return `<div class="map-head"><h2>Star Map</h2><button class="btn ghost small" data-close>✕ Close</button></div>
       <div class="map-body">${svg}<div class="dest">${panel}</div></div>`;
@@ -427,6 +434,19 @@ function launch(to: PortId) {
   requestAnimationFrame(tick);
 }
 
+/** A run saved mid-trip (tab closed or reloaded): show the encounter again, or just land. */
+function resumeTrip() {
+  const s = S!;
+  if (!s.travel) return;
+  const ov = $('#travel');
+  ov.innerHTML = `<div class="trip">
+    <div class="trip-ends">${planet(s.travel.from, 54)}<div class="lane"><div class="ship" style="left:55%">🚀</div></div>${planet(s.travel.to, 54)}</div>
+    <p class="trip-names"><span>${PORT[s.travel.from].name}</span><span>${PORT[s.travel.to].name}</span></p>
+    <h2 id="tday">Day ${s.day}</h2></div>`;
+  ov.classList.add('show');
+  if (s.encounter) showEncounter(); else finishTrip();
+}
+
 function finishTrip() {
   const s = S!;
   E.arrive(s);
@@ -448,7 +468,7 @@ function showEncounter() {
   const s = S!, e = s.encounter!;
   const [icon, title, text] = ENC_ART[e.kind];
   sfx(e.kind === 'pirates' || e.kind === 'storm' ? 'alarm' : 'good');
-  const extra = e.kind === 'pirates' ? `<p class="dim">Pirate strength ${'💀'.repeat(e.strength)}</p>` : e.kind === 'trader' ? `<p class="dim">Selling ${e.qty} ${GOOD[e.good].emoji} ${GOOD[e.good].name}</p>` : '';
+  const extra = e.kind === 'pirates' ? `<p class="dim">Pirate strength ${'💀'.repeat(e.strength)}</p>${s.engine + s.shields < 2 ? '<p class="tip">Tip: paying is the safe choice. Engine and shield upgrades at a shipyard boost your odds of escaping or winning.</p>' : ''}` : e.kind === 'trader' ? `<p class="dim">Selling ${e.qty} ${GOOD[e.good].emoji} ${GOOD[e.good].name}</p>` : '';
   const choices = E.encounterChoices(s);
   openModal(`<div class="enc ${e.kind}"><div class="enc-icon">${icon}</div><h2>${title}</h2><p>${text}</p>${extra}
     <div class="choices">${choices.map((c, i) => `<button class="choice" data-c="${c.id}" ${c.disabled ? 'disabled' : ''} ${i === 0 ? 'data-autofocus' : ''}>
@@ -537,7 +557,7 @@ function showBank() {
     <h3>Borrow</h3><div class="quick">
       ${[500, 2000].filter(n => n <= lim).map(n => `<button class="chip" data-b="${n}">+${fmt(n)}</button>`).join('')}
       <button class="chip" data-b="max" ${lim ? '' : 'disabled'}>Max +${fmt(lim)}</button></div>
-    <p class="fine">You can borrow up to ${cr(lim)} more right now.</p>
+    <p class="fine">You can borrow up to ${cr(lim)} more right now.</p><p class="keys">R repays as much as you can</p>
     <button class="btn ghost" data-close data-autofocus>Done</button>`,
   { keys: e => { if (e.key === 'r' || e.key === 'R') { doRepay('all'); return true; } } });
   document.querySelectorAll<HTMLElement>('[data-r]').forEach(b => b.onclick = () => doRepay(b.dataset.r!));
@@ -612,7 +632,8 @@ function endRun() {
   const all = scores();
   const list = all[s.mode] ?? [];
   const row: ScoreRow = { score: sc.total, rank, date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) };
-  list.push(row); list.sort((a, b) => b.score - a.score);
+  if (sc.total > 0) list.push(row);
+  list.sort((a, b) => b.score - a.score);
   const place = list.indexOf(row);
   all[s.mode] = list.slice(0, 5);
   writeJSON(SCORE_KEY, all);
@@ -620,7 +641,7 @@ function endRun() {
   const best = place === 0;
   openModal(`<div class="end">
     <small class="eyebrow">${MODES[s.mode].name} · ${s.maxDays} days</small>
-    <h2>${best ? '🏆 New high score!' : 'Run complete!'}</h2>
+    <h2>${best ? '🏆 New high score!' : sc.total > 0 ? 'Run complete!' : 'Ouch! In the red'}</h2>
     <div class="final">${cr(sc.total)}</div>
     <p class="rank">${rank}</p>
     <div class="breakdown">
@@ -630,7 +651,7 @@ function endRun() {
       ${sc.debt ? `<div><span>Debt</span><b class="neg">−${fmt(sc.debt)}</b></div>` : ''}
     </div>
     <div class="statline"><span>🚀 ${s.stats.trips} trip${s.stats.trips === 1 ? '' : 's'}</span><span>📦 ${fmt(s.stats.sold)} sold</span><span>☠️ ${s.stats.piratesBeaten} pirate${s.stats.piratesBeaten === 1 ? '' : 's'} beaten</span></div>
-    ${place >= 0 && place < 5 ? `<p class="dim">#${place + 1} on your ${MODES[s.mode].name} board.</p>` : ''}
+    ${place >= 0 && place < 5 ? `<p class="dim">#${place + 1} on your ${MODES[s.mode].name} board.</p>` : sc.total <= 0 ? '<p class="dim">Scores below zero don\'t go on the board. Tip: buy cheap goods first and keep some credits spare.</p>' : ''}
     <div class="stack"><button class="btn primary big" id="again" data-autofocus>Play again</button><button class="btn ghost" id="totitle">Title screen</button></div>
   </div>`, { dismissable: false, cls: 'endm', keys: e => { if (e.key === 'Enter') { startRun(s.mode); return true; } return true; } });
   $('#again').onclick = () => startRun(s.mode);

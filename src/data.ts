@@ -67,13 +67,13 @@ export const PORTS: Port[] = [
     id: 'glitter', name: 'Glitter Reef', blurb: 'A sparkly crystal reef with fancy shops. Rich folks here will pay a lot for fresh melons.',
     x: 16, y: 76, danger: 0.14, volatility: 0.08, shipyard: false, bank: true,
     colors: ['#ffd1ff', '#c04dff', '#2a0b4a'], ring: false,
-    mult: { gum: 1.6, melon: 1.85, ice: 1.0, noodle: 0.95, parts: 1.0, crystal: 0.5, maps: 1.45 },
+    mult: { gum: 1.6, melon: 1.85, ice: 1.0, noodle: 0.95, parts: 1.0, crystal: 0.5, maps: 1.3 },
   },
   {
     id: 'rust', name: 'Rustbucket Rift', blurb: 'A wobbly junkyard market at the edge of the map. Wild prices, cheap star maps, and lots of pirates.',
     x: 52, y: 94, danger: 0.3, volatility: 0.14, shipyard: false, bank: false,
     colors: ['#ffe0a3', '#b8763a', '#2e1a0c'], ring: true,
-    mult: { gum: 1.2, melon: 1.2, ice: 1.1, noodle: 1.35, parts: 1.4, crystal: 1.65, maps: 0.5 },
+    mult: { gum: 1.2, melon: 1.2, ice: 1.1, noodle: 1.35, parts: 1.4, crystal: 1.4, maps: 0.5 },
   },
 ];
 export const PORT: Record<PortId, Port> = Object.fromEntries(PORTS.map(p => [p.id, p])) as Record<PortId, Port>;

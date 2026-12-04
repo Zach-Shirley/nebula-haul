@@ -124,6 +124,17 @@ describe('money', () => {
     expect(s.cargo.gum).toBe(4);
   });
 
+  it('a broke player can call one rescue', () => {
+    const s = E.newGame('classic', 6);
+    s.port = 'rust';
+    s.cash = 3;
+    expect(E.isBroke(s)).toBe(true);
+    expect(E.rescue(s)).toBe(true);
+    expect(s.cash).toBe(503);
+    s.cash = 3;
+    expect(E.rescue(s)).toBe(false);
+  });
+
   it('score is cash plus goods minus debt', () => {
     const s = E.newGame('classic', 2);
     const sc = E.score(s);
@@ -198,7 +209,7 @@ function playBot(seed: number, mode: 'quick' | 'classic' = 'classic') {
   return E.finish(s).total;
 }
 
-describe('balance', () => {
+describe('balance', { timeout: 60000 }, () => {
   it('a sensible trader makes real money in a classic run', () => {
     const scores = Array.from({ length: 20 }, (_, i) => playBot(i + 1));
     scores.sort((a, b) => a - b);

@@ -84,7 +84,7 @@ h1, h2, h3 { margin: 0; }
 .ship-icon { position: absolute; right: -36px; bottom: 6px; font-size: 40px; filter: drop-shadow(0 0 12px rgba(77,225,255,.8)); animation: zoom 5s ease-in-out infinite; }
 @keyframes float { 50% { transform: translateY(-10px); } }
 @keyframes zoom { 50% { transform: translate(-14px, -10px) rotate(-6deg); } }
-.logo { font-size: clamp(44px, 12vw, 76px); font-weight: 800; letter-spacing: -.03em; line-height: .95; }
+.logo { font-size: clamp(40px, 10.5vw, 72px); font-weight: 800; letter-spacing: -.03em; line-height: .95; }
 .logo span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 24px rgba(155,92,255,.5)); }
 .tag { color: var(--dim); font-size: 17px; margin: 0; line-height: 1.45; }
 .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 100%; }
@@ -255,7 +255,7 @@ input[type=range] { width: 100%; accent-color: var(--violet); height: 32px; }
 .cmp tr.own td { background: rgba(77,225,255,.06); }
 .cmp td small { color: var(--cyan); }
 @media (max-width: 420px) { .cmp .gn { display: none; } .cmp { font-size: 13.5px; } }
-.dest .btn.big { margin-top: 10px; }
+.dest .btn.big { margin: 4px 0 10px; }
 
 /* travel overlay */
 .travel { position: fixed; inset: 0; z-index: 15; display: none; align-items: center; justify-content: center; background: radial-gradient(circle, rgba(7,8,24,.2), rgba(7,8,24,.75)); }
@@ -349,5 +349,10 @@ input[type=range] { width: 100%; accent-color: var(--violet); height: 32px; }
   .port p { font-size: 13px; margin: 2px 0 6px; }
   .news { padding: 12px 14px; }
   .news li { font-size: 13px; }
-  .modal.map .dest .btn.big { position: sticky; bottom: 0; box-shadow: 0 -10px 30px rgba(16,14,40,.9), 0 8px 28px rgba(155,92,255,.45); }
 }
+.mini.dimmed { opacity: .35; }
+.broke { margin: 10px 0 0; padding: 10px 12px; border-radius: 14px; background: rgba(255,93,115,.12); border: 1px solid rgba(255,93,115,.35); }
+.broke p { margin: 0 0 8px; font-size: 14px; }
+.tip { font-size: 13px; color: var(--gold); background: rgba(255,209,102,.1); padding: 8px 10px; border-radius: 12px; }
+.chip, .btn.small, .pill.icon, .round { min-height: 44px; }
+.pill.icon { flex-basis: 48px !important; }

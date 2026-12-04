@@ -1,6 +1,6 @@
 {
-  "name": "Nebula Haul",
-  "short_name": "Nebula Haul",
+  "name": "Space Cargo Trader",
+  "short_name": "Cargo Trader",
   "description": "Buy low, fly fast, sell high. A space trading game.",
   "start_url": "./",
   "scope": "./",

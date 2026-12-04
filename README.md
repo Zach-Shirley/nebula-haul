@@ -1,4 +1,4 @@
-# Nebula Haul
+# Space Cargo Trader
 
 **Status: Finished (v1.0, December 2026).** Playable on desktop and phones, installable, plays offline.
 
@@ -6,9 +6,9 @@ A space trading game. You fly a little cargo ship between six ports, buying good
 
 Everything is fictional: Moon Melons, Comet Ice, Star Maps and the rest. There is no real money, real stocks or crypto anywhere in it.
 
-**Play:** https://nebula-haul.vercel.app · also in the [Foundry Arcade](https://foundry-arcade.vercel.app)
+**Play:** https://zach-shirley.github.io/nebula-haul/ · also in the [Foundry Arcade](https://foundry-arcade.vercel.app)
 
-![Nebula Haul: the Nova Dock market](docs/screenshot.png)
+![Space Cargo Trader: the Nova Dock market](docs/screenshot.png)
 
 ## How to play in 30 seconds
 

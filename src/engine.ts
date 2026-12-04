@@ -1,4 +1,4 @@
-// Nebula Haul rules, kept apart from drawing. State is plain JSON so it can be saved and reloaded.
+// Space Cargo Trader rules, kept apart from drawing. State is plain JSON so it can be saved and reloaded.
 import {
   GOODS, GOOD, GOOD_IDS, PORTS, PORT, HOLD_LEVELS, HOLD_COSTS, ENGINE_LEVELS, ENGINE_COSTS, SHIELD_COSTS,
   WAREHOUSE_COST, WAREHOUSE_SPACE, INTEREST, START_CASH, START_DEBT, MODES,
@@ -52,6 +52,7 @@ export interface State {
   travel: { from: PortId; to: PortId; days: number } | null;
   encounter: Encounter | null;
   over: boolean;
+  rescued?: boolean;
   stats: { trips: number; sold: number; profit: number; piratesBeaten: number; bestSale: number };
 }
 
@@ -502,6 +503,20 @@ export function repay(s: State, amt: number): boolean {
   amt = Math.floor(Math.min(amt, s.debt, s.cash));
   if (amt <= 0 || !PORT[s.port].bank || s.travel) return false;
   s.cash -= amt; s.debt -= amt;
+  return true;
+}
+
+/** No credits to buy even the cheapest good, nothing in the hold, nothing stored. */
+export function isBroke(s: State): boolean {
+  if (s.travel || s.over || holdUsed(s) > 0) return false;
+  for (const p of PORTS) if (warehouseUsed(s, p.id) > 0) return false;
+  const cheapest = Math.min(...GOOD_IDS.map(g => buyPrice(s, g)));
+  return s.cash < cheapest && (borrowLimit(s) < cheapest || !PORT[s.port].bank);
+}
+/** One emergency tow per run: 500 credits, added to your debt. */
+export function rescue(s: State): boolean {
+  if (s.rescued || !isBroke(s)) return false;
+  s.rescued = true; s.cash += 500; s.debt += 500;
   return true;
 }
 
