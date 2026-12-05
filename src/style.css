@@ -465,3 +465,48 @@ input[type=range] { width: 100%; accent-color: var(--violet); height: 32px; }
 @keyframes arriveglow { 0% { box-shadow: 0 0 0 rgba(77,225,255,0); } 30% { box-shadow: 0 0 50px rgba(77,225,255,.45); } }
 @media (max-width: 560px) { .jobs-empty { display: none; } .jobs-head { margin-bottom: 0; } .jobs:has(ul) .jobs-head { margin-bottom: 6px; } }
 .offer.warn { border-color: rgba(255,93,115,.35); }
+
+/* ---------- Polish pass: mobile fit, juice, focus ---------- */
+img, svg, canvas, video { max-width: 100%; }
+#app, .sheet, .glass { min-width: 0; }
+.sheet, .modal { overscroll-behavior: contain; }
+.sheet { -webkit-overflow-scrolling: touch; }
+.sheet, .glass, .btn, .pill, .mode, .choice, .act { overflow-wrap: anywhere; }
+.btn, .chip, .mini, .act, .round, .pill.icon, [data-close], .mode, .choice { touch-action: manipulation; }
+.btn, .chip, .mini, .act, .round, .mode, .choice, .pill.icon { min-height: 44px; }
+.chip, .mini, .act, .round, .mode, .choice, .pill { transition: transform .14s cubic-bezier(.2, .9, .3, 1.2), background .2s, box-shadow .25s, border-color .2s, filter .2s; }
+.chip:active:not(:disabled), .round:active:not(:disabled), .mode:active, .choice:active:not(:disabled) { transform: scale(.96); }
+.bar i { box-shadow: 0 0 12px rgba(155, 92, 255, .65), 0 0 22px rgba(77, 225, 255, .25); animation: barglow 3.2s ease-in-out infinite; }
+@keyframes barglow { 50% { box-shadow: 0 0 18px rgba(155, 92, 255, .9), 0 0 32px rgba(77, 225, 255, .4); } }
+.btn.primary:not(:disabled) { animation: btnglow 3.6s ease-in-out infinite; }
+@keyframes btnglow { 50% { box-shadow: 0 10px 34px rgba(155, 92, 255, .65), 0 0 22px rgba(77, 225, 255, .3); } }
+.modal.show { animation: fadein .22s ease-out; }
+.sheet { animation-duration: .3s; animation-timing-function: cubic-bezier(.2, 1.1, .3, 1); }
+@media (hover: hover) {
+  .chip:hover:not(:disabled), .mini:hover:not(:disabled), .round:hover:not(:disabled), .act:hover:not(:disabled), .mode:hover, .choice:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(77, 225, 255, .15); }
+  .btn.primary:hover:not(:disabled) { box-shadow: 0 10px 34px rgba(155, 92, 255, .65), 0 0 24px rgba(77, 225, 255, .35); }
+  .chip:active:not(:disabled), .round:active:not(:disabled), .mode:active, .choice:active:not(:disabled), .btn:active:not(:disabled), .act:active:not(:disabled), .mini:active:not(:disabled) { transform: scale(.96); }
+}
+button:focus-visible, a:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; box-shadow: 0 0 0 5px rgba(77, 225, 255, .22); }
+@media (max-width: 560px) {
+  .sheet { max-height: 92dvh; overflow-y: auto; }
+  .quick, .row-btns, .toggles { flex-wrap: wrap; }
+  .qty { gap: 14px; }
+  .qty output { font-size: 40px; min-width: 70px; }
+}
+@media (max-width: 340px) {
+  .sheet { padding: 16px 12px calc(16px + env(safe-area-inset-bottom)); }
+  .sheet h2 { font-size: 21px; }
+  .btn { padding: 0 14px; font-size: 15px; }
+  .btn.big { font-size: 16px; }
+  .qty output { font-size: 34px; min-width: 56px; }
+  .port, .news, .goal { padding-left: 10px; padding-right: 10px; }
+  .actions { gap: 4px; padding-left: 6px; padding-right: 6px; }
+  .act { font-size: 10.5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bar i, .btn.primary:not(:disabled) { animation: none !important; }
+  .modal.show, .sheet { animation: none !important; }
+  .btn, .chip, .mini, .act, .round, .mode, .choice, .pill { transition: none !important; }
+  .btn:active:not(:disabled), .chip:active:not(:disabled), .round:active:not(:disabled), .mode:active, .choice:active:not(:disabled), .act:active:not(:disabled), .mini:active:not(:disabled) { transform: none !important; }
+}
