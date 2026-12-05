@@ -6,11 +6,24 @@ describe('markets', () => {
   it('buying pushes the price up and selling pushes it down', () => {
     const s = E.newGame('classic', 42);
     const before = E.buyPrice(s, 'melon');
-    expect(E.buy(s, 'melon', 15)).toBe(true);
+    s.cash = 1e6; s.hold = 5;
+    expect(E.buy(s, 'melon', 120)).toBe(true);
     expect(E.buyPrice(s, 'melon')).toBeGreaterThan(before);
     const sellBefore = E.sellPrice(s, 'melon');
-    E.sell(s, 'melon', 15);
+    E.sell(s, 'melon', 120);
     expect(E.sellPrice(s, 'melon')).toBeLessThan(sellBefore);
+  });
+
+  it('a normal order barely moves the price, and prices hold still within a day', () => {
+    for (let seed = 1; seed < 20; seed++) {
+      const s = E.newGame('classic', seed);
+      const others = () => PORTS.filter(p => p.id !== s.port).map(p => JSON.stringify(E.knownPrices(s, p.id).sell)).join('|');
+      const before0 = others();
+      const g = 'crystal', before = E.buyPrice(s, g);
+      s.cash = 1e6; E.buy(s, g, 20);
+      expect(E.buyPrice(s, g) / before).toBeLessThan(1.08);
+      expect(others()).toBe(before0); // trading here never changes other ports' posted prices
+    }
   });
 
   it('buying then selling straight back loses money (no free loops)', () => {
@@ -75,12 +88,12 @@ describe('markets', () => {
 });
 
 describe('money', () => {
-  it('debt grows 3% a day and can be repaid at a bank', () => {
+  it('debt grows 2% a day and can be repaid at a bank', () => {
     const s = E.newGame('classic', 1);
     expect(s.debt).toBe(START_DEBT);
     E.advanceDay(s);
-    expect(s.debt).toBe(1030);
-    expect(E.repay(s, 1030)).toBe(true);
+    expect(s.debt).toBe(1020);
+    expect(E.repay(s, 1020)).toBe(true);
     expect(s.debt).toBe(0);
   });
 
@@ -154,14 +167,16 @@ describe('v1.1 additions', () => {
     expect(E.refPrice(s, 'moss', 'melon')).toBeGreaterThan(0);
   });
 
-  it('scanner shows live prices; decoys and scanner are one-time buys', () => {
+  it('every port posts today’s prices; the scanner forecasts arrival day; one-time buys', () => {
     const s = E.newGame('classic', 9);
     s.cash = 100000;
     for (let i = 0; i < 6; i++) E.advanceDay(s);
-    expect(E.knownPrices(s, 'halo')!.day).toBe(1);
+    expect(E.knownPrices(s, 'halo').day).toBe(s.day);
+    expect(E.knownPrices(s, 'halo').sell.ice).toBe(E.sellPrice(s, 'ice', 'halo'));
     expect(E.upgrade(s, 'scanner')).toBe(true);
-    expect(E.knownPrices(s, 'halo')!.day).toBe(s.day);
-    expect(E.knownPrices(s, 'halo')!.sell.ice).toBe(E.sellPrice(s, 'ice', 'halo'));
+    expect(E.knownPrices(s, 'halo').day).toBe(s.day + E.travelDays(s, 'halo'));
+    s.events.push({ id: 999, kind: 'shortage', good: 'ice', port: 'halo', mult: 1.6, start: s.day + E.travelDays(s, 'halo'), end: s.day + 9, text: '' });
+    expect(E.knownPrices(s, 'halo').sell.ice).toBeGreaterThan(E.sellPrice(s, 'ice', 'halo') * 1.5);
     expect(E.upgrade(s, 'scanner')).toBe(false);
     expect(E.upgrade(s, 'decoys')).toBe(false); // needs Shields I
     E.upgrade(s, 'shields');
@@ -382,4 +397,46 @@ describe('balance', { timeout: 60000 }, () => {
     console.log('bot quick scores', scores.join(', '));
     expect(scores[10]).toBeGreaterThan(1500);
   });
+});
+
+describe('fair for a new captain', () => {
+  // Plays like a first-timer: borrow the max on day one, always fly the ⭐ best-per-crate trade the map shows,
+  // pay off any pirates, sell everything on arrival.
+  function naiveRun(seed: number) {
+    const s = E.newGame('classic', seed);
+    E.borrow(s, E.borrowLimit(s));
+    let trips = 0, good = 0;
+    while (!s.over && E.daysLeft(s) > 0) {
+      let pick: { to: PortId; g: GoodId; gain: number } | null = null;
+      for (const p of PORTS) {
+        if (!E.canTravel(s, p.id)) continue;
+        const k = E.knownPrices(s, p.id);
+        for (const g of GOOD_IDS) {
+          const gain = k.sell[g] - E.buyPrice(s, g);
+          if (gain > 0 && E.maxBuy(s, g) > 0 && (!pick || gain * E.maxBuy(s, g) > pick.gain)) pick = { to: p.id, g, gain: gain * E.maxBuy(s, g) };
+        }
+      }
+      if (!pick) { if (E.daysLeft(s) > 0) E.advanceDay(s); continue; }
+      const worth = s.cash + E.quoteSell(s, pick.g, 0);
+      E.buy(s, pick.g, E.maxBuy(s, pick.g));
+      E.depart(s, pick.to);
+      if (s.encounter) {
+        const ch = E.encounterChoices(s).filter(c => !c.disabled);
+        E.resolveEncounter(s, (ch.find(c => c.id === 'pay' || c.id === 'around' || c.id === 'pass' || c.id === 'grab') ?? ch[0]).id);
+      }
+      E.arrive(s);
+      for (const g of GOOD_IDS) if (s.cargo[g]) E.sell(s, g, s.cargo[g]);
+      trips++; if (s.cash > worth) good++;
+    }
+    return { trips, good, total: E.score(s).total };
+  }
+  it('most trips pay off and borrowing the max on day one ends well ahead', () => {
+    let trips = 0, good = 0; const totals: number[] = [];
+    for (let seed = 1; seed <= 40; seed++) { const r = naiveRun(seed); trips += r.trips; good += r.good; totals.push(r.total); }
+    totals.sort((a, b) => a - b);
+    console.log('naive', (good / trips).toFixed(2), 'profitable trips; scores', totals[0], totals[20], totals[39]);
+    expect(good / trips).toBeGreaterThan(0.8);
+    expect(totals[4]).toBeGreaterThan(START_CASH - START_DEBT); // even the 10th percentile beats doing nothing
+    expect(totals[20]).toBeGreaterThan(20000);                   // a typical run earns the first star
+  }, 60000);
 });

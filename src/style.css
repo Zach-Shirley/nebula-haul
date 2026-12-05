@@ -510,3 +510,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, [tabindex]:focus-vis
   .btn, .chip, .mini, .act, .round, .mode, .choice, .pill { transition: none !important; }
   .btn:active:not(:disabled), .chip:active:not(:disabled), .round:active:not(:disabled), .mode:active, .choice:active:not(:disabled), .act:active:not(:disabled), .mini:active:not(:disabled) { transform: none !important; }
 }
+.cmp tr.best td { background: rgba(80,230,160,.08); }
+.cmp tr.best td:first-child { box-shadow: inset 3px 0 0 #50e6a0; }
+.prices .bp i { font-style: normal; font-size: 11px; opacity: .6; margin-right: 3px; }

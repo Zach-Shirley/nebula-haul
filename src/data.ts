@@ -103,7 +103,7 @@ export const COMPUTER_COSTS = [0, 6000]; // needs Trade Scanner: best-trade hint
 export const WAREHOUSE_COST = 2500;
 export const WAREHOUSE_SPACE = 60;
 
-export const INTEREST = 0.03;       // per day on debt
+export const INTEREST = 0.02;       // per day on debt
 export const START_CASH = 1500;
 export const START_DEBT = 1000;
 

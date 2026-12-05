@@ -166,11 +166,12 @@ function showHow() {
   openModal(`
     <h2>How to play</h2>
     <ul class="how">
-      <li><b>Buy low, sell high.</b> Every port makes some goods cheap and pays a lot for others. Buy where it's cheap, fly to where it's pricey, and sell.</li>
+      <li><b>Buy low, sell high.</b> Every port makes some goods cheap and pays a lot for others. Open the <b>Star Map</b>: it shows what every port pays today, and the green numbers are your profit per crate. Easy first trip: Moon Melons from Mossmoon to Glitter Reef.</li>
+      <li><b>A shop always buys back for less than it sells.</b> Selling where you bought loses a little. Profit comes from selling at a port that wants your goods.</li>
       <li><b>Watch the news.</b> Shortages make prices shoot up. Rumors tell you what's coming in a day or two.</li>
-      <li><b>Prices react to you.</b> Buying lots pushes a price up; selling lots pushes it down. It settles back over a few days.</li>
+      <li><b>Prices are set once a day.</b> They only move during a day when you buy or sell a big pile, and then only a little.</li>
       <li><b>Flying takes days.</b> Pirates and storms can strike on the way. Upgrade your <b>cargo hold</b>, <b>engines</b>, <b>shields</b>, a <b>Trade Scanner</b> and <b>Decoy Balloons</b> at a shipyard. Watch for pirate raids and patrols in the news.</li>
-      <li><b>Your loan grows 3% every day.</b> Pay it off at a bank when you can.</li>
+      <li><b>Your loan grows ${Math.round(INTEREST * 100)}% every day.</b> Borrowing to fill a bigger hold is a fine plan; pay it back before the run ends.</li>
       <li><b>Take contracts.</b> Ports post delivery jobs: bring the goods before the deadline for a big bonus. You can carry 3 at once.</li>
       <li><b>Earn stars.</b> Each run length has three goals. Hit them for ★★★.</li>
       <li><b>Score</b> = your credits + cargo and stored goods (sold for you at the end) − debt.</li>
@@ -285,7 +286,7 @@ function renderMarket() {
   const s = S!;
   const ev = (g: GoodId) => s.events.find(e => e.good === g && (e.port === s.port || e.port === null) && s.day >= e.start && s.day <= e.end);
   $('#market').innerHTML = `
-    <div class="market-head"><h3>Market</h3><small>Buy low here, sell high somewhere else.</small></div>
+    <div class="market-head"><h3>Market</h3><small>Prices are set for today. Shops buy back for less than they sell, so sell at a port that pays more.</small></div>
     <div class="rows">${GOODS.map(g => {
       const own = s.cargo[g.id], b = E.buyPrice(s, g.id), sp = E.sellPrice(s, g.id), tr = E.trend(s, g.id), e = ev(g.id);
       const pl = own ? (sp >= s.paid[g.id] ? 'up' : 'down') : '';
@@ -293,8 +294,8 @@ function renderMarket() {
       return `<div class="good ${sel === g.id ? 'sel' : ''}" data-g="${g.id}">
         <div class="emoji">${g.emoji}</div>
         <div class="gname"><b>${g.name}${e ? `<span class="hot ${e.mult > 1 ? 'hi' : 'lo'}">${e.mult > 1 ? '🔥' : '❄️'}</span>` : ''}</b>
-          <small>${own ? `You have <b>${own}</b> · paid ${fmt(s.paid[g.id])}` : 'You have 0'}</small></div>
-        <div class="prices"><span class="bp">${cr(b)}</span><span class="sp ${pl}">sell ${fmt(sp)}</span>
+          <small>${own ? `You have <b>${own}</b> · paid ${fmt(s.paid[g.id])} each` : 'You have 0'}</small></div>
+        <div class="prices"><span class="bp"><i>buy</i> ${cr(b)}</span><span class="sp ${pl}">sell ${fmt(sp)}</span>
           ${tr ? `<span class="tr ${tr > 0 ? 'up' : 'down'}">${tr > 0 ? '▲' : '▼'}</span>` : ''}</div>
         <div class="gbtns"><button class="mini buy ${canBuy ? '' : 'dimmed'}" data-buy="${g.id}">Buy</button><button class="mini sell" data-sell="${g.id}" ${own ? '' : 'disabled'}>Sell</button></div>
       </div>`;
@@ -416,15 +417,15 @@ function showMap(initial?: PortId) {
         ${hints && hints[target] ? `<p class="advice">🧠 ${hints[target]!.profit > 0 ? `Best haul: ${hints[target]!.good ? `buy ${GOOD[hints[target]!.good!].emoji} ${GOOD[hints[target]!.good!].name} here` : 'sell your cargo there'} for about <b class="pos">+${fmt(hints[target]!.profit)}</b>` : 'No profitable haul to here right now.'}</p>` : ''}
         <button class="btn primary big" id="launch" data-autofocus ${ok ? '' : 'disabled'}>${ok ? `Launch to ${t.name} 🚀` : 'Not enough days left'}</button>
         ${evs.length ? `<div class="dest-news">${evs.slice(0, 2).map(n => `<span class="${n.status}">${n.status === 'rumor' ? `Rumor (in ${n.days}d)` : 'Now'}: ${esc(n.text)}</span>`).join('')}</div>` : ''}
-        <table class="cmp"><thead><tr><th>Good</th><th>Buy here</th><th>Sells there</th><th></th></tr></thead><tbody>
-        ${GOODS.map(g => {
-          const hereB = E.buyPrice(s, g.id), thereS = seen?.sell[g.id];
+        <table class="cmp"><thead><tr><th>Good</th><th>Buy here</th><th>${live ? `There, day ${seen.day}` : 'Sells there'}</th><th>Profit each</th></tr></thead><tbody>
+        ${(() => { const gains = GOODS.map(g => s.cargo[g.id] ? -Infinity : seen.sell[g.id] - E.buyPrice(s, g.id)); const top = Math.max(...gains); return GOODS.map((g, gi) => {
+          const hereB = E.buyPrice(s, g.id), thereS: number | undefined = seen.sell[g.id], best = top > 0 && gains[gi] === top;
           const gain = thereS !== undefined ? thereS - hereB : 0;
           const ownGain = s.cargo[g.id] && thereS !== undefined ? thereS - s.paid[g.id] : null;
-          return `<tr class="${s.cargo[g.id] ? 'own' : ''}"><td>${g.emoji} <span class="gn">${g.name}</span>${s.cargo[g.id] ? ` <small>×${s.cargo[g.id]}</small>` : ''}</td><td>${fmt(hereB)}</td><td>${thereS !== undefined ? fmt(thereS) : '?'}</td>
-            <td class="${(ownGain ?? gain) > 0 ? 'pos' : 'neg'}">${thereS === undefined ? '' : `${(ownGain ?? gain) > 0 ? '+' : '−'}${fmt(Math.abs(ownGain ?? gain))}`}</td></tr>`;
-        }).join('')}</tbody></table>
-        <p class="fine">${live ? '📡 Live prices from your Trade Scanner.' : `Prices there as of day ${seen?.day ?? '?'}${seen && seen.day < s.day ? ' (they may have changed). A Trade Scanner shows live prices.' : '.'}`}</p>
+          return `<tr class="${s.cargo[g.id] ? 'own' : ''}${best ? ' best' : ''}"><td>${g.emoji} <span class="gn">${g.name}</span>${s.cargo[g.id] ? ` <small>×${s.cargo[g.id]}</small>` : ''}</td><td>${fmt(hereB)}</td><td>${thereS !== undefined ? fmt(thereS) : '?'}</td>
+            <td class="${(ownGain ?? gain) > 0 ? 'pos' : 'neg'}">${thereS === undefined ? '' : `${(ownGain ?? gain) > 0 ? '+' : '−'}${fmt(Math.abs(ownGain ?? gain))}${best ? ' ⭐' : ''}`}</td></tr>`;
+        }).join(''); })()}</tbody></table>
+        <p class="fine">${live ? `📡 Your Trade Scanner shows the prices for the day you arrive (day ${seen.day}), including the news.` : `Today's prices there. They can drift a little by the time you arrive, and the news can move them more. ⭐ = best profit per crate. A Trade Scanner shows arrival-day prices.`}</p>
         `;
     }
     return `<div class="map-head"><h2>Star Map</h2><button class="btn ghost small" data-close>✕ Close</button></div>
@@ -683,7 +684,7 @@ function showShipyard() {
     shields: { icon: '🛡️', name: 'Shields', now: `Level ${s.shields}`, next: s.shields < 3 ? `Level ${s.shields + 1}: win more fights, lose less in storms` : '' },
     turret: { icon: '🔫', name: 'Laser Turret', now: has('turret') ? 'Fights +22%' : 'Not installed', next: has('turret') ? '' : 'Win far more pirate fights (and their loot)' },
     decoys: { icon: '🎈', name: 'Decoy Balloons', now: has('decoys') ? 'Pirates chase your decoys' : 'Not installed', next: has('decoys') ? '' : 'Pirates find you about 3× less often' },
-    scanner: { icon: '📡', name: 'Trade Scanner', now: has('scanner') ? 'Live prices for every port' : 'Not installed', next: has('scanner') ? '' : 'Map prices update live, instead of showing the last ones you heard' },
+    scanner: { icon: '📡', name: 'Trade Scanner', now: has('scanner') ? 'Map shows prices on the day you arrive' : 'Not installed', next: has('scanner') ? '' : 'The map shows what prices will be when you arrive, counting the news' },
     computer: { icon: '🧠', name: 'Trade Computer', now: has('computer') ? 'Best haul shown on the map' : 'Not installed', next: has('computer') ? '' : 'The map shows the most profitable trip to each port' },
   };
   const branches: [string, E.UpgradeId[]][] = [
