@@ -176,7 +176,8 @@ function showHow() {
       <li><b>Score</b> = your credits + cargo and stored goods (sold for you at the end) − debt.</li>
     </ul>
     <p class="keys">Keys: ↑↓ pick a good · B buy · S sell · T travel · W wait · Y shipyard · L bank · H storage · J jobs · Esc menu</p>
-    <button class="btn primary" data-close data-autofocus>Let's go!</button>`,
+    <button class="btn primary" data-close data-autofocus>Let's go!</button>
+    <p class="dim" style="text-align:center;margin-top:8px">Press Enter or Esc to start.</p>`,
   { keys: e => { if (e.key === 'Enter') { closeModal(); return true; } } });
 }
 
@@ -344,9 +345,9 @@ function showTrade(mode: 'buy' | 'sell', g: GoodId) {
     $('#qn').textContent = String(qty);
     const total = mode === 'buy' ? E.quoteBuy(s, g, qty) : E.quoteSell(s, g, qty);
     const profit = mode === 'sell' && s.paid[g] ? total - Math.round(s.paid[g] * qty) : null;
-    $('#sum').innerHTML = mode === 'buy'
+    $('#sum').innerHTML = (mode === 'buy'
       ? `<div><span>Total cost</span><b>${cr(total)}</b></div><div><span>Credits after</span><b>${cr(s.cash - total)}</b></div><div><span>Hold after</span><b>${E.holdUsed(s) + qty}/${E.holdCap(s)}</b></div>`
-      : `<div><span>You get</span><b>${cr(total)}</b></div>${profit !== null ? `<div><span>Profit</span><b class="${profit >= 0 ? 'pos' : 'neg'}">${profit >= 0 ? '+' : '−'}${fmt(Math.abs(profit))}</b></div>` : ''}<div><span>Credits after</span><b>${cr(s.cash + total)}</b></div>`;
+      : `<div><span>You get</span><b>${cr(total)}</b></div>${profit !== null ? `<div><span>Profit</span><b class="${profit >= 0 ? 'pos' : 'neg'}">${profit >= 0 ? '+' : '−'}${fmt(Math.abs(profit))}</b></div>` : ''}<div><span>Credits after</span><b>${cr(s.cash + total)}</b></div>`) + (qty > 1 ? `<p class="dim avg-note">Big orders move the price: about ${fmt(Math.round(total / qty))} each on average.</p>` : '');
     const go = $<HTMLButtonElement>('#go');
     go.textContent = qty ? `${mode === 'buy' ? 'Buy' : 'Sell'} ${qty}` : 'Pick an amount';
     go.disabled = qty === 0;
