@@ -508,6 +508,8 @@ const ENC_ART: Record<E.Encounter['kind'], [string, string, string]> = {
   storm: ['🌩️', 'Ion storm ahead!', 'A crackling purple storm blocks the space lane. It could shake crates loose.'],
   crate: ['📦', 'Floating crate!', 'Somebody lost some cargo out here. Finders keepers!'],
   trader: ['🛸', 'Wandering trader', 'A tiny saucer pulls up beside you. "Psst. Want a bargain?"'],
+  whale: ['🐋', 'Space whale', 'A giant glowing space whale glides past, humming a deep, friendly song.'],
+  tollgate: ['🚧', 'Toll gate', 'A rusty toll gate blocks the lane. A grumpy robot wants credits to let you through.'],
   derelict: ['🛰️', 'Derelict ship', 'An old cargo ship drifts in the dark, lights flickering. Nobody answers your hails.'],
   distress: ['🆘', 'Distress call!', 'A space taxi full of tourists ran out of fuel. "Can anybody hear us? Please help!"'],
   asteroids: ['☄️', 'Asteroid field', 'Tumbling rocks block the lane. Some of them glow with valuable ore…'],
