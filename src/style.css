@@ -464,3 +464,4 @@ input[type=range] { width: 100%; accent-color: var(--violet); height: 32px; }
 @keyframes arrive { from { transform: scale(.3) rotate(-30deg); opacity: 0; } }
 @keyframes arriveglow { 0% { box-shadow: 0 0 0 rgba(77,225,255,0); } 30% { box-shadow: 0 0 50px rgba(77,225,255,.45); } }
 @media (max-width: 560px) { .jobs-empty { display: none; } .jobs-head { margin-bottom: 0; } .jobs:has(ul) .jobs-head { margin-bottom: 6px; } }
+.offer.warn { border-color: rgba(255,93,115,.35); }

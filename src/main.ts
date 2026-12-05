@@ -594,8 +594,10 @@ function showJobs() {
   openModal(`<h2>📋 Job board · ${PORT[s.port].name}</h2>
     <p class="tag">Bring the goods to the port before the deadline. You hand the goods over and get paid the reward, so buy them as cheaply as you can!</p>
     ${offers.length ? `<div class="offers">${offers.map(c => {
-      const cost = E.quoteBuy(s, c.good, c.qty);
-      return `<div class="offer"><div>${jobLine(c)}<small class="dim">${E.travelDays(s, c.to)} days away · buying them here costs about ${fmt(cost)}${s.cargo[c.good] ? ` · you have ${s.cargo[c.good]}` : ''}</small></div>
+      const need = Math.max(0, c.qty - s.cargo[c.good]), cost = E.quoteBuy(s, c.good, need);
+      const short = need > 0 && cost > s.cash, room = need > E.holdFree(s);
+      return `<div class="offer ${short || room ? 'warn' : ''}"><div>${jobLine(c)}<small class="dim">${E.travelDays(s, c.to)} days away · ${need ? `buying ${need} here costs about ${fmt(cost)}` : 'you already have them!'}${s.cargo[c.good] && need ? ` · you have ${s.cargo[c.good]}` : ''}</small>
+        ${short ? `<small class="neg">⚠️ You can't afford ${need} here yet (you have ${fmt(s.cash)}). Earn more first or find them cheaper.</small>` : room ? `<small class="neg">⚠️ Not enough free space in your hold (${E.holdFree(s)} free).</small>` : ''}</div>
         <button class="btn ${full ? '' : 'primary'} small" data-accept="${c.id}" ${full ? 'disabled' : ''}>Accept</button></div>`;
     }).join('')}</div>${full ? `<p class="fine">You already have ${E.MAX_CONTRACTS} contracts. Finish or drop one first.</p>` : ''}` : '<p class="dim">No new jobs here today. Check back tomorrow or at another port.</p>'}
     ${active.length ? `<h3>Your contracts</h3><div class="offers">${active.map(c => `<div class="offer"><div>${jobLine(c)}</div>${E.canDeliver(s, c) ? `<button class="btn primary small" data-deliver="${c.id}">Deliver</button>` : `<button class="chip" data-drop="${c.id}">Drop</button>`}</div>`).join('')}</div>` : ''}
