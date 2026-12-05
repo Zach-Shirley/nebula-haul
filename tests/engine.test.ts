@@ -331,7 +331,83 @@ describe('travel', () => {
       E.arrive(s);
       expect(s.port).toBe(to);
     }
-    expect([...seen].sort()).toEqual(['asteroids', 'crate', 'derelict', 'distress', 'pirates', 'storm', 'trader']);
+    for (const k of ['asteroids', 'crate', 'derelict', 'distress', 'pirates', 'storm', 'trader']) expect(seen.has(k)).toBe(true);
+  });
+
+  it('space whale: following costs a day and pays; ignoring is free; never soft-locks', () => {
+    const s = E.newGame('classic', 5);
+    s.travel = { from: 'nova', to: 'rust', days: 2 };
+    s.encounter = { kind: 'whale', reward: 400 };
+    const day = s.day, cash = s.cash;
+    expect(E.resolveEncounter(s, 'follow').good).toBe(true);
+    expect(s.cash).toBe(cash + 400);
+    expect(s.day).toBe(day + 1);
+    s.encounter = { kind: 'whale', reward: 400 };
+    s.day = s.maxDays; // no days left: follow disabled, wave still works
+    const ch = E.encounterChoices(s);
+    expect(ch.find(c => c.id === 'follow')!.disabled).toBe(true);
+    expect(ch.some(c => !c.disabled)).toBe(true);
+    expect(E.resolveEncounter(s, 'wave').good).toBe(true);
+    expect(s.encounter).toBeNull();
+  });
+
+  it('toll gate: pay with any cash, sneak or detour; always at least one choice', () => {
+    for (const cash of [0, 30, 5000]) {
+      const s = E.newGame('classic', 9);
+      s.cash = cash;
+      E.buy(s, 'ice', 1);
+      s.travel = { from: 'nova', to: 'rust', days: 2 };
+      s.encounter = { kind: 'tollgate' };
+      expect(E.encounterChoices(s).some(c => !c.disabled)).toBe(true);
+      const before = s.cash;
+      const out = E.resolveEncounter(s, 'pay');
+      expect(out.good).toBe(true);
+      expect(s.cash).toBeGreaterThanOrEqual(0);
+      expect(s.cash).toBeLessThanOrEqual(before);
+    }
+    for (let seed = 1; seed < 60; seed++) {
+      const s = E.newGame('classic', seed);
+      s.cash = 100;
+      E.buy(s, 'ice', 5);
+      s.travel = { from: 'nova', to: 'rust', days: 2 };
+      s.encounter = { kind: 'tollgate' };
+      E.resolveEncounter(s, 'sneak');
+      expect(s.cash).toBeGreaterThanOrEqual(0);
+      for (const g of GOOD_IDS) expect(s.cargo[g]).toBeGreaterThanOrEqual(0);
+    }
+    const s = E.newGame('classic', 2);
+    s.travel = { from: 'nova', to: 'rust', days: 2 };
+    s.encounter = { kind: 'tollgate' };
+    const day = s.day;
+    E.resolveEncounter(s, 'around');
+    expect(s.day).toBe(day + 1);
+  });
+
+  it('festival and comet shower events change prices within bounds', () => {
+    const kinds = new Set<string>();
+    for (let seed = 1; seed < 300; seed++) {
+      const s = E.newGame('classic', seed);
+      for (let i = 0; i < 40; i++) E.spawnEvent(s, 0), E.advanceDay(s);
+      for (const e of s.events) {
+        if (e.kind === 'festival') {
+          kinds.add('festival');
+          expect(e.port).not.toBeNull();
+          expect(e.good).not.toBeNull();
+          expect(e.mult).toBeGreaterThanOrEqual(1.5);
+          expect(e.mult).toBeLessThanOrEqual(1.8);
+          expect(e.text).not.toContain('{');
+        }
+        if (e.kind === 'comet') {
+          kinds.add('comet');
+          expect(e.good).toBe('ice');
+          expect(e.port).toBeNull();
+          expect(e.mult).toBeGreaterThanOrEqual(0.55);
+          expect(e.mult).toBeLessThanOrEqual(0.7);
+        }
+      }
+    }
+    expect(kinds.has('festival')).toBe(true);
+    expect(kinds.has('comet')).toBe(true);
   });
 });
 

@@ -9,7 +9,7 @@ export type Stock = Record<GoodId, number>;
 
 export interface GameEvent {
   id: number;
-  kind: 'shortage' | 'glut' | 'boom' | 'bust' | 'raid' | 'calm';
+  kind: 'shortage' | 'glut' | 'boom' | 'bust' | 'raid' | 'calm' | 'festival' | 'comet';
   good: GoodId | null; // null for raid/calm, which change pirate danger instead of prices
   port: PortId | null; // null = the whole galaxy
   mult: number;
@@ -37,7 +37,9 @@ export type Encounter =
   | { kind: 'trader'; good: GoodId; qty: number; price: number }
   | { kind: 'derelict'; good: GoodId; qty: number; cash: number }
   | { kind: 'distress'; reward: number }
-  | { kind: 'asteroids'; ore: number };
+  | { kind: 'asteroids'; ore: number }
+  | { kind: 'whale'; reward: number }
+  | { kind: 'tollgate' };
 
 export interface State {
   v: 1;
@@ -265,6 +267,9 @@ const BUST_TEXT: Record<GoodId, string> = {
   maps: 'A free map app came out. Star Map prices drop everywhere.',
 };
 
+const FESTIVAL_TEXT = '{p} is throwing a big festival! People there want extra {g}.';
+const COMET_TEXT = 'A comet shower is passing by! Comet Ice is easy to collect, so prices are low everywhere.';
+
 const RAID_TEXT = [
   'The Rusty Spoons pirate gang is prowling near {p}. Fly carefully!',
   'Pirate sightings around {p}! Space lanes there are dangerous.',
@@ -279,16 +284,18 @@ export function spawnEvent(s: State, minLead = 0) {
   const active = s.events.filter(e => e.end >= s.day);
   if (active.length >= 4) return;
   const roll = rand(s);
-  const kind: GameEvent['kind'] = roll < 0.34 ? 'shortage' : roll < 0.6 ? 'glut' : roll < 0.74 ? 'boom' : roll < 0.84 ? 'bust' : roll < 0.94 ? 'raid' : 'calm';
+  const kind: GameEvent['kind'] = roll < 0.34 ? 'shortage' : roll < 0.58 ? 'glut' : roll < 0.7 ? 'boom' : roll < 0.78 ? 'bust' : roll < 0.86 ? 'raid' : roll < 0.92 ? 'calm' : roll < 0.96 ? 'festival' : 'comet';
   const lane = kind === 'raid' || kind === 'calm';
-  const good = lane ? null : pick(s, GOODS).id;
-  const port = kind === 'boom' || kind === 'bust' ? null : pick(s, lane ? PORTS.filter(p => p.id !== 'rust') : PORTS).id;
+  const good = lane ? null : kind === 'comet' ? 'ice' : pick(s, GOODS).id;
+  const port = kind === 'boom' || kind === 'bust' || kind === 'comet' ? null : pick(s, lane ? PORTS.filter(p => p.id !== 'rust') : PORTS).id;
   if (active.some(e => e.good === good && e.port === port)) return;
-  const mult = kind === 'shortage' ? 2 + rand(s) * 0.7 : kind === 'glut' ? 0.38 + rand(s) * 0.15 : kind === 'boom' ? 1.45 + rand(s) * 0.25 : kind === 'bust' ? 0.6 + rand(s) * 0.1 : 1;
+  const mult = kind === 'shortage' ? 2 + rand(s) * 0.7 : kind === 'glut' ? 0.38 + rand(s) * 0.15 : kind === 'boom' ? 1.45 + rand(s) * 0.25 : kind === 'bust' ? 0.6 + rand(s) * 0.1 : kind === 'festival' ? 1.5 + rand(s) * 0.3 : kind === 'comet' ? 0.55 + rand(s) * 0.15 : 1;
   const start = s.day + randInt(s, minLead, 2);
   const end = start + randInt(s, 2, 4);
   const tpl = lane
     ? pick(s, kind === 'raid' ? RAID_TEXT : CALM_TEXT)
+    : kind === 'festival' ? FESTIVAL_TEXT.replace('{g}', GOOD[good!].name)
+    : kind === 'comet' ? COMET_TEXT
     : { shortage: SHORT_TEXT, glut: GLUT_TEXT, boom: BOOM_TEXT, bust: BUST_TEXT }[kind as 'shortage'][good!];
   const text = tpl.replace('{p}', port ? PORT[port].name : '');
   s.events.push({ id: s.nextEventId++, kind, good, port, mult, start, end, text });
@@ -373,7 +380,8 @@ function rollEncounter(s: State, to: PortId): Encounter | null {
   const early = s.day <= 6 ? 0.5 : 1;
   const wPirate = (1.6 + danger * 12) * ((s.decoys ?? 0) ? 0.35 : 1) * early, wStorm = 1.4, wCrate = 1, wTrader = 0.9;
   const wDerelict = 0.9, wDistress = 0.6, wRocks = 0.9;
-  let r = rand(s) * (wPirate + wStorm + wCrate + wTrader + wDerelict + wDistress + wRocks);
+  const wWhale = 0.5, wToll = danger * 6;
+  let r = rand(s) * (wPirate + wStorm + wCrate + wTrader + wDerelict + wDistress + wRocks + wWhale + wToll);
   const loaded = holdUsed(s) > 0 || s.cash > 200;
   if ((r -= wPirate) < 0) return loaded ? { kind: 'pirates', strength: Math.min(s.day <= 6 ? 2 : 4, 1 + Math.floor(rand(s) * 2 + danger * 6 + s.day / 25)) } : null;
   if ((r -= wStorm) < 0) return holdUsed(s) > 0 ? { kind: 'storm' } : null;
@@ -383,6 +391,8 @@ function rollEncounter(s: State, to: PortId): Encounter | null {
   }
   if ((r -= wDistress) < 0) return daysLeft(s) >= 1 ? { kind: 'distress', reward: Math.round(randInt(s, 350, 800) * (1 + s.day / 12)) } : null;
   if ((r -= wRocks) < 0) return { kind: 'asteroids', ore: Math.round(randInt(s, 200, 500) * (1 + s.day / 15)) };
+  if ((r -= wWhale) < 0) return daysLeft(s) >= 1 ? { kind: 'whale', reward: Math.round(randInt(s, 250, 600) * (1 + s.day / 12)) } : null;
+  if ((r -= wToll) < 0) return loaded ? { kind: 'tollgate' } : null;
   if ((r -= wCrate) < 0) {
     const g = pick(s, GOODS.slice(0, 6)).id;
     const qty = Math.min(holdFree(s), randInt(s, 3, 10) * (g === 'crystal' ? 1 : g === 'parts' ? 2 : 4));
@@ -436,6 +446,17 @@ export function encounterChoices(s: State): Choice[] {
         { id: 'help', label: 'Tow them to safety', detail: `Costs 1 extra day. They promise a ${e.reward} credit reward.`, disabled: daysLeft(s) < 1 },
         { id: 'ignore', label: 'Fly on', detail: 'Someone else will help… probably.' },
       ];
+    case 'whale':
+      return [
+        { id: 'follow', label: 'Follow the whale', detail: `Costs 1 extra day. It leads you to a glittering nebula worth about ${e.reward} credits.`, disabled: daysLeft(s) < 1 },
+        { id: 'wave', label: 'Wave and fly on', detail: 'Watch it glide away. Nothing lost.' },
+      ];
+    case 'tollgate':
+      return [
+        { id: 'pay', label: 'Pay the toll', detail: `${tollCash(s)} credits (all you have if you are short). Safe.` },
+        { id: 'sneak', label: 'Sneak past', detail: 'Slip through, or get fined and lose some cargo. Engines help.', odds: sneakOdds(s) },
+        { id: 'around', label: 'Take the long way', detail: 'Safe and free, but it costs 1 extra day.', disabled: daysLeft(s) < 1 },
+      ];
     case 'asteroids': {
       const lossPct = Math.round(rockLoss(s) * 100);
       return [
@@ -452,6 +473,8 @@ export const boardOdds = (s: State) => clamp(0.6 + 0.08 * s.shields + 0.15 * lev
 export const rockOdds = (s: State) => clamp(0.45 + 0.13 * s.engine + 0.18 * level(s, 'afterburner'), 0.1, 0.95);
 const rockLoss = (s: State) => holdUsed(s) ? 0.2 : 0;
 export const stormLoss = (s: State) => Math.max(0.03, 0.28 - 0.08 * s.shields);
+export const sneakOdds = (s: State) => clamp(0.4 + 0.12 * s.engine + 0.2 * level(s, 'afterburner'), 0.1, 0.9);
+const tollCash = (s: State) => Math.min(s.cash, Math.max(40, Math.round(s.cash * 0.1)));
 const payCash = (s: State) => Math.max(50, Math.round(s.cash * 0.2));
 function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b, v)); }
 
@@ -572,6 +595,35 @@ export function resolveEncounter(s: State, choice: string): Outcome {
         s.stats.helped = (s.stats.helped ?? 0) + 1;
         out = { good: true, title: 'Hero of the lanes!', text: `You tow the stranded space taxi home. The grateful passengers pay you ${e.reward} credits.` };
       } else out = { good: true, title: 'Flying on', text: 'You hope somebody else picks them up.' };
+      break;
+    }
+    case 'whale': {
+      if (choice === 'follow') {
+        advanceDay(s);
+        if (s.travel) s.travel.days++;
+        s.cash += e.reward;
+        out = { good: true, title: 'Whale song!', text: `The space whale sings you to a shimmering nebula. You gather ${e.reward} credits of stardust.` };
+      } else out = { good: true, title: 'Bye, whale!', text: 'The big friendly whale blows a bubble and drifts off.' };
+      break;
+    }
+    case 'tollgate': {
+      if (choice === 'pay') {
+        const p = tollCash(s);
+        s.cash -= p;
+        out = { good: true, title: 'Gate opens', text: `You pay ${p} credits. The gate robot says "Have a nice flight!"` };
+      } else if (choice === 'sneak') {
+        if (rand(s) < sneakOdds(s)) out = { good: true, title: 'Sneaky!', text: 'You zip under the gate before it can blink.' };
+        else {
+          const lost = loseCargo(s, 0.25);
+          const fine = Math.min(s.cash, tollCash(s));
+          s.cash -= fine;
+          out = { good: false, title: 'Busted!', text: `Alarms ring. The gate takes ${lost.length ? lost.join(', ') + ' and ' : ''}a ${fine} credit fine.` };
+        }
+      } else {
+        advanceDay(s);
+        if (s.travel) s.travel.days++;
+        out = { good: true, title: 'The long way', text: 'You skirt around the gate. One day later, free and clear.' };
+      }
       break;
     }
     case 'asteroids': {
