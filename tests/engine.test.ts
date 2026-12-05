@@ -229,7 +229,7 @@ describe('v1.2 additions', () => {
     expect(s.visited).toContain('moss');
     expect(s.history!.length).toBe(s.day);
     const b = E.badges(s);
-    expect(b.length).toBe(8);
+    expect(b.length).toBe(9);
     expect(b.find(x => x.id === 'explorer')!.got).toBe(false);
   });
 });
@@ -259,6 +259,42 @@ describe('daily run', () => {
     expect(E.buyPrice(a, 'maps', 'rust')).toBe(E.buyPrice(b, 'maps', 'rust'));
     expect(a.events).toEqual(b.events);
     expect(JSON.stringify(a.jitter)).not.toBe(JSON.stringify(c.jitter));
+  });
+});
+
+describe('contracts', () => {
+  it('ports post jobs; accept, deliver and get paid', () => {
+    const s = E.newGame('classic', 21);
+    const offers = E.offersHere(s);
+    expect(offers.length).toBeGreaterThan(0);
+    const c = offers[0];
+    expect(c.due).toBeLessThanOrEqual(s.maxDays);
+    expect(E.acceptContract(s, c.id)).toBe(true);
+    expect(E.offersHere(s).find(x => x.id === c.id)).toBeUndefined();
+    s.cash = 1e6; s.hold = 4;
+    E.buy(s, c.good, c.qty);
+    expect(E.deliver(s, c.id)).toBe(0); // wrong port
+    s.port = c.to;
+    const cash = s.cash;
+    expect(E.deliver(s, c.id)).toBe(c.reward);
+    expect(s.cash).toBe(cash + c.reward);
+    expect(s.contracts!.length).toBe(0);
+    expect(s.stats.delivered).toBe(1);
+  });
+
+  it('rewards beat the market, jobs expire and the cap is 3', () => {
+    let better = 0, n = 0;
+    for (let seed = 1; seed < 60; seed++) {
+      const s = E.newGame('classic', seed);
+      for (const c of E.offersHere(s)) { n++; if (c.reward > E.quoteSell(s, c.good, c.qty, c.to)) better++; }
+    }
+    expect(better / n).toBeGreaterThan(0.9);
+    const s = E.newGame('classic', 5);
+    s.contracts = [1, 2, 3].map(i => ({ id: 100 + i, good: 'gum' as const, qty: 1, from: 'nova' as const, to: 'moss' as const, reward: 10, due: s.day + i }));
+    expect(E.acceptContract(s, E.offersHere(s)[0].id)).toBe(false);
+    E.advanceDay(s); E.advanceDay(s);
+    expect(s.contracts!.length).toBe(2);
+    expect(s.expired!.length).toBe(1);
   });
 });
 

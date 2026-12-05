@@ -171,10 +171,11 @@ function showHow() {
       <li><b>Prices react to you.</b> Buying lots pushes a price up; selling lots pushes it down. It settles back over a few days.</li>
       <li><b>Flying takes days.</b> Pirates and storms can strike on the way. Upgrade your <b>cargo hold</b>, <b>engines</b>, <b>shields</b>, a <b>Trade Scanner</b> and <b>Decoy Balloons</b> at a shipyard. Watch for pirate raids and patrols in the news.</li>
       <li><b>Your loan grows 3% every day.</b> Pay it off at a bank when you can.</li>
+      <li><b>Take contracts.</b> Ports post delivery jobs: bring the goods before the deadline for a big bonus. You can carry 3 at once.</li>
       <li><b>Earn stars.</b> Each run length has three goals. Hit them for ★★★.</li>
       <li><b>Score</b> = your credits + cargo and stored goods (sold for you at the end) − debt.</li>
     </ul>
-    <p class="keys">Keys: ↑↓ pick a good · B buy · S sell · T travel · W wait · Y shipyard · L bank · H storage · Esc menu</p>
+    <p class="keys">Keys: ↑↓ pick a good · B buy · S sell · T travel · W wait · Y shipyard · L bank · H storage · J jobs · Esc menu</p>
     <button class="btn primary" data-close data-autofocus>Let's go!</button>`,
   { keys: e => { if (e.key === 'Enter') { closeModal(); return true; } } });
 }
@@ -194,6 +195,7 @@ let sel: GoodId = 'gum';
 
 function enterGame() {
   closeModal();
+  shownCash = null;
   app.innerHTML = `
   <section class="game">
     <header class="hud" id="hud"></header>
@@ -201,6 +203,7 @@ function enterGame() {
       <div class="side">
         <div class="port glass" id="port"></div>
         <div class="goal glass" id="goal"></div>
+        <div class="jobs glass" id="jobs"></div>
         <div class="news glass" id="news"></div>
       </div>
       <div class="main">
@@ -218,11 +221,12 @@ function render() {
   const left = E.daysLeft(s);
   $('#hud').innerHTML = `
     <div class="pill day ${left <= 3 ? 'warn' : ''}"><small>Day</small><b>${s.day}<i>/${s.maxDays}</i></b></div>
-    <div class="pill"><small>Credits</small><b title="${fmt(s.cash)}">${crs(s.cash)}</b></div>
+    <div class="pill" id="cash-pill"><small>Credits</small><b title="${fmt(s.cash)}" id="cash-b">${crs(shownCash ?? s.cash)}</b></div>
     <div class="pill ${s.debt > 0 ? 'debt' : 'clear'}"><small>Debt</small><b title="${fmt(s.debt)}">${s.debt > 0 ? crs(s.debt) : 'None'}</b></div>
     <div class="pill"><small>Hold</small><b>${E.holdUsed(s)}<i>/${E.holdCap(s)}</i></b></div>
     <button class="pill icon" id="menu-btn" aria-label="Menu">☰</button>`;
   $('#menu-btn').onclick = () => { sfx('click'); showMenu(); };
+  tweenCash(s.cash);
 
   const p = PORT[s.port];
   const tags = [p.shipyard && '🛠️ Shipyard', p.bank && '🏦 Bank', s.warehouses[s.port] ? '📦 Your storage' : '📦 Storage for rent'].filter(Boolean);
@@ -241,6 +245,9 @@ function render() {
   $('#goal').innerHTML = `<div class="goal-top"><span class="stars">${starStr(got)}</span><small>Worth ${cr(worth)}</small></div>
     <div class="bar"><i style="width:${pct}%"></i></div>
     <small class="dim">${next ? `Next star at ${cr(next)} (credits + cargo − debt)` : 'All three stars! Now push for a record.'}</small>`;
+
+  renderJobs();
+  if (s.expired?.length) { for (const t of s.expired) toast(`📋 Contract expired: ${t}`, 'bad'); s.expired = []; }
 
   const items = E.news(s);
   $('#news').innerHTML = `<h3>📡 Galaxy News</h3>${items.length ? `<ul>${items.slice(0, 4).map(n => `
@@ -358,6 +365,7 @@ function showTrade(mode: 'buy' | 'sell', g: GoodId) {
         sfx(profit > 500 ? 'cash' : 'sell');
         closeModal(); render();
         floatText(document.querySelector(`.good[data-g="${g}"]`) ?? row, `+${fmt(got)}`, true);
+        coinBurst(document.querySelector(`.good[data-g="${g}"]`), Math.min(14, 4 + Math.floor(Math.max(0, profit) / 400)));
         if (paid) toast(profit >= 0 ? `Profit <b>+${fmt(profit)}</b> on ${GOOD[g].name}!` : `Lost <b>${fmt(-profit)}</b> on ${GOOD[g].name}.`, profit >= 0 ? 'good' : 'bad');
       }
     }
@@ -403,6 +411,7 @@ function showMap(initial?: PortId) {
       panel = `
         <div class="dest-head">${planet(target, 52)}<div><h3>${t.name}</h3>
           <p class="dim">${d} day${d > 1 ? 's' : ''} · arrive day ${s.day + d} · pirates <b class="risk-${risk}">${risk}</b>${t.shipyard ? ' · 🛠️' : ''}${t.bank ? ' · 🏦' : ''}</p></div></div>
+        ${(s.contracts ?? []).filter(c => c.to === target).map(c => `<p class="advice job">📋 Contract: deliver ${c.qty} ${GOOD[c.good].emoji} here by day ${c.due} for <b class="pos">+${fmt(c.reward)}</b> (you have ${s.cargo[c.good]})</p>`).join('')}
         ${hints && hints[target] ? `<p class="advice">🧠 ${hints[target]!.profit > 0 ? `Best haul: ${hints[target]!.good ? `buy ${GOOD[hints[target]!.good!].emoji} ${GOOD[hints[target]!.good!].name} here` : 'sell your cargo there'} for about <b class="pos">+${fmt(hints[target]!.profit)}</b>` : 'No profitable haul to here right now.'}</p>` : ''}
         <button class="btn primary big" id="launch" data-autofocus ${ok ? '' : 'disabled'}>${ok ? `Launch to ${t.name} 🚀` : 'Not enough days left'}</button>
         ${evs.length ? `<div class="dest-news">${evs.slice(0, 2).map(n => `<span class="${n.status}">${n.status === 'rumor' ? `Rumor (in ${n.days}d)` : 'Now'}: ${esc(n.text)}</span>`).join('')}</div>` : ''}
@@ -489,7 +498,9 @@ function finishTrip() {
   ov.classList.add('fade');
   setTimeout(() => { ov.classList.remove('show', 'fade'); ov.innerHTML = ''; }, 350);
   render();
+  $('#port')?.classList.add('arrive');
   toast(`Arrived at <b>${PORT[s.port].name}</b> · Day ${s.day}`);
+  if (E.offersHere(s).length && (s.contracts?.length ?? 0) < E.MAX_CONTRACTS && s.day <= 3 && !s.stats.delivered) setTimeout(() => toast('📋 New jobs on the board here. Press <b>Jobs</b> to see them.'), 600);
 }
 
 const ENC_ART: Record<E.Encounter['kind'], [string, string, string]> = {
@@ -546,6 +557,110 @@ function doWait() {
   sfx('click');
   render();
   toast(`You wait a day. <b>Day ${s.day}</b>${s.debt ? ` · debt +${Math.round(INTEREST * 100)}%` : ''}`);
+}
+
+// ---------- Contracts ----------
+function jobLine(c: E.Contract) {
+  const s = S!, left = c.due - s.day;
+  return `<span class="jl-good">${GOOD[c.good].emoji} <b>${c.qty}</b> ${GOOD[c.good].name}</span> → <b>${PORT[c.to].name}</b>
+    <span class="jl-meta">by day ${c.due} · <span class="${left <= 2 ? 'neg' : ''}">${left} day${left === 1 ? '' : 's'} left</span> · <b class="pos">+${fmt(c.reward)}</b></span>`;
+}
+function renderJobs() {
+  const s = S!, el = $('#jobs');
+  if (!el) return;
+  const active = s.contracts ?? [], offers = E.offersHere(s);
+  el.innerHTML = `<div class="jobs-head"><h3>📋 Contracts <small>${active.length}/${E.MAX_CONTRACTS}</small></h3>
+      <button class="chip ${offers.length ? 'primary' : ''}" id="job-board">Jobs here${offers.length ? ` · ${offers.length}` : ''}</button></div>
+    ${active.length ? `<ul>${active.map(c => {
+      const ok = E.canDeliver(s, c), here = c.to === s.port;
+      return `<li class="${ok ? 'ready' : ''}"><div>${jobLine(c)}</div>${ok ? `<button class="btn primary small" data-deliver="${c.id}">Deliver</button>`
+        : here ? `<small class="neg">Need ${c.qty - s.cargo[c.good]} more</small>` : `<small class="dim">have ${s.cargo[c.good]}/${c.qty}</small>`}</li>`;
+    }).join('')}</ul>` : '<p class="dim jobs-empty">No jobs yet. Ports post delivery jobs with big rewards.</p>'}`;
+  $('#job-board').onclick = () => { sfx('click'); showJobs(); };
+  el.querySelectorAll<HTMLElement>('[data-deliver]').forEach(b => b.onclick = () => doDeliver(+b.dataset.deliver!, b));
+}
+function doDeliver(id: number, el?: Element | null) {
+  const s = S!;
+  const got = E.deliver(s, id);
+  if (!got) { sfx('error'); return; }
+  sfx('cash'); confettiSmall(el);
+  render();
+  coinBurst(el && document.body.contains(el) ? el : $('#jobs'), 12);
+  toast(`📋 Delivered! <b>+${fmt(got)}</b>`, 'good');
+}
+function showJobs() {
+  const s = S!;
+  const offers = E.offersHere(s), active = s.contracts ?? [], full = active.length >= E.MAX_CONTRACTS;
+  openModal(`<h2>📋 Job board · ${PORT[s.port].name}</h2>
+    <p class="tag">Bring the goods to the port before the deadline. You hand the goods over and get paid the reward, so buy them as cheaply as you can!</p>
+    ${offers.length ? `<div class="offers">${offers.map(c => {
+      const cost = E.quoteBuy(s, c.good, c.qty);
+      return `<div class="offer"><div>${jobLine(c)}<small class="dim">${E.travelDays(s, c.to)} days away · buying them here costs about ${fmt(cost)}${s.cargo[c.good] ? ` · you have ${s.cargo[c.good]}` : ''}</small></div>
+        <button class="btn ${full ? '' : 'primary'} small" data-accept="${c.id}" ${full ? 'disabled' : ''}>Accept</button></div>`;
+    }).join('')}</div>${full ? `<p class="fine">You already have ${E.MAX_CONTRACTS} contracts. Finish or drop one first.</p>` : ''}` : '<p class="dim">No new jobs here today. Check back tomorrow or at another port.</p>'}
+    ${active.length ? `<h3>Your contracts</h3><div class="offers">${active.map(c => `<div class="offer"><div>${jobLine(c)}</div>${E.canDeliver(s, c) ? `<button class="btn primary small" data-deliver="${c.id}">Deliver</button>` : `<button class="chip" data-drop="${c.id}">Drop</button>`}</div>`).join('')}</div>` : ''}
+    <button class="btn ghost" data-close data-autofocus>Done</button>`);
+  document.querySelectorAll<HTMLElement>('[data-accept]').forEach(b => b.onclick = () => {
+    if (E.acceptContract(s, +b.dataset.accept!)) { sfx('upgrade'); render(); showJobs(); toast('📋 Contract accepted!', 'good'); } else sfx('error');
+  });
+  document.querySelectorAll<HTMLElement>('[data-drop]').forEach(b => b.onclick = () => { E.abandonContract(s, +b.dataset.drop!); sfx('click'); render(); showJobs(); });
+  document.querySelectorAll<HTMLElement>('.offers [data-deliver]').forEach(b => b.onclick = () => { closeModal(); doDeliver(+b.dataset.deliver!); });
+}
+
+// ---------- Juice ----------
+let shownCash: number | null = null, cashAnim = 0;
+function tweenCash(to: number) {
+  const el = $('#cash-b');
+  if (!el) return;
+  const from = shownCash ?? to;
+  shownCash = to;
+  cancelAnimationFrame(cashAnim);
+  if (from === to || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { el.innerHTML = crs(to); return; }
+  const t0 = performance.now(), dur = 650;
+  const pill = $('#cash-pill');
+  pill?.classList.remove('up', 'down'); void pill?.offsetWidth; pill?.classList.add(to > from ? 'up' : 'down');
+  const step = (now: number) => {
+    const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+    const live = $('#cash-b');
+    if (live) live.innerHTML = crs(Math.round(from + (to - from) * e));
+    if (k < 1) cashAnim = requestAnimationFrame(step);
+  };
+  cashAnim = requestAnimationFrame(step);
+}
+/** Little gold coins fly from an element to the credits counter. */
+function coinBurst(fromEl: Element | null, n: number) {
+  const target = $('#cash-pill');
+  if (!fromEl || !target || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const a = fromEl.getBoundingClientRect(), b = target.getBoundingClientRect();
+  for (let i = 0; i < n; i++) {
+    const c = document.createElement('i');
+    c.className = 'coin';
+    c.textContent = '◈';
+    const sx = a.left + a.width * (0.3 + Math.random() * 0.4), sy = a.top + a.height / 2;
+    c.style.left = `${sx}px`; c.style.top = `${sy}px`;
+    document.body.appendChild(c);
+    const mx = (Math.random() - 0.5) * 120, my = -40 - Math.random() * 60;
+    const dx = b.left + b.width / 2 - sx, dy = b.top + b.height / 2 - sy;
+    c.animate([
+      { transform: 'translate(-50%, -50%) scale(.6)', opacity: 0 },
+      { transform: `translate(calc(-50% + ${mx}px), calc(-50% + ${my}px)) scale(1.1)`, opacity: 1, offset: 0.35 },
+      { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(.7)`, opacity: 0.9 },
+    ], { duration: 700 + Math.random() * 250, delay: i * 35, easing: 'cubic-bezier(.5,0,.6,1)', fill: 'forwards' }).onfinish = () => c.remove();
+  }
+}
+function confettiSmall(el?: Element | null) {
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  for (let i = 0; i < 16; i++) {
+    const c = document.createElement('i');
+    c.className = 'spark';
+    c.style.left = `${r.left + r.width / 2}px`; c.style.top = `${r.top + r.height / 2}px`;
+    c.style.background = ['#4de1ff', '#9b5cff', '#ff4fd8', '#ffd166'][i % 4];
+    document.body.appendChild(c);
+    const ang = (i / 16) * Math.PI * 2, d = 40 + Math.random() * 40;
+    c.animate([{ transform: 'translate(-50%,-50%)', opacity: 1 }, { transform: `translate(calc(-50% + ${Math.cos(ang) * d}px), calc(-50% + ${Math.sin(ang) * d}px)) scale(.4)`, opacity: 0 }],
+      { duration: 600, easing: 'ease-out', fill: 'forwards' }).onfinish = () => c.remove();
+  }
 }
 
 // ---------- Shipyard ----------
@@ -784,6 +899,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'y') showShipyard();
   else if (k === 'l') showBank();
   else if (k === 'h') showStorage();
+  else if (k === 'j') showJobs();
   else if (e.key === 'Escape') showMenu();
   else return;
 });

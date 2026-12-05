@@ -18,6 +18,16 @@ export interface GameEvent {
   text: string;
 }
 
+export interface Contract {
+  id: number;
+  good: GoodId;
+  qty: number;
+  from: PortId;
+  to: PortId;
+  reward: number;
+  due: number; // last day you can deliver
+}
+
 export interface Seen { day: number; buy: Stock; sell: Stock }
 
 export type Encounter =
@@ -63,7 +73,11 @@ export interface State {
   encounter: Encounter | null;
   over: boolean;
   rescued?: boolean;
-  stats: { trips: number; sold: number; profit: number; piratesBeaten: number; bestSale: number; helped?: number; salvaged?: number };
+  stats: { trips: number; sold: number; profit: number; piratesBeaten: number; bestSale: number; helped?: number; salvaged?: number; delivered?: number };
+  contracts?: Contract[];   // accepted jobs
+  offers?: Partial<Record<PortId, { day: number; list: Contract[] }>>;
+  nextContractId?: number;
+  expired?: string[];       // jobs that ran out, shown once then cleared
 }
 
 // ---------- RNG (mulberry32, state kept in the save) ----------
@@ -104,11 +118,13 @@ export function newGame(mode: ModeId, seed = (Math.random() * 2 ** 31) | 0): Sta
   for (const p of PORTS) record(s, p.id);
   s.history = [START_CASH - START_DEBT];
   s.visited = ['nova'];
+  ensureOffers(s);
   return s;
 }
 
 /** Bring an older save up to date (new ports added in v1.1). */
 export function migrate(s: State): State {
+  queueMicrotask(() => { if (!s.travel && !s.over && !s.offers?.[s.port]) ensureOffers(s); });
   s.history ??= [];
   s.visited ??= [s.port];
   for (const p of PORTS) {
@@ -302,6 +318,7 @@ export function advanceDay(s: State) {
   if (rand(s) < 0.5) spawnEvent(s, 1);
   if (rand(s) < 0.2) spawnEvent(s, 0);
   s.events = s.events.filter(e => e.end >= s.day - 1);
+  expireContracts(s);
   (s.history ??= []).push(score(s).total);
 }
 
@@ -585,13 +602,71 @@ export function arrive(s: State) {
   s.stats.trips++;
   if (!(s.visited ??= []).includes(s.port)) s.visited.push(s.port);
   record(s);
+  ensureOffers(s);
 }
 
 export function wait(s: State): boolean {
   if (s.over || s.travel || daysLeft(s) < 1) return false;
   advanceDay(s);
   record(s);
+  ensureOffers(s);
   return true;
+}
+
+// ---------- Delivery contracts ----------
+export const MAX_CONTRACTS = 3;
+
+/** Each port posts two fresh jobs a day. Generated on arrival and after waiting, from the run's seeded RNG. */
+export function ensureOffers(s: State) {
+  s.offers ??= {};
+  const cur = s.offers[s.port];
+  if (cur && cur.day === s.day) return;
+  const list: Contract[] = [];
+  for (let tries = 0; tries < 8 && list.length < 2; tries++) {
+    const to = pick(s, PORTS.filter(p => p.id !== s.port)).id;
+    const g = pick(s, GOODS).id;
+    const days = travelDays(s, to);
+    const due = s.day + days * 2 + 2;
+    if (due > s.maxDays || list.some(c => c.to === to && c.good === g)) continue;
+    const budget = 900 * (1 + s.day / 8) * (0.7 + rand(s) * 0.6);
+    const qty = Math.max(2, Math.min(Math.round(holdCap(s) * 0.7), Math.round(budget / GOOD[g].base)));
+    const value = GOOD[g].base * PORT[to].mult[g] * qty;
+    const reward = Math.round((value * 1.22 + 120 * days) / 10) * 10;
+    list.push({ id: (s.nextContractId = (s.nextContractId ?? 1) + 1), good: g, qty, from: s.port, to, reward, due });
+  }
+  s.offers[s.port] = { day: s.day, list };
+}
+export const offersHere = (s: State) => {
+  const o = s.offers?.[s.port];
+  return o && o.day === s.day ? o.list : [];
+};
+export function acceptContract(s: State, id: number): boolean {
+  const list = offersHere(s), c = list.find(x => x.id === id);
+  if (!c || (s.contracts?.length ?? 0) >= MAX_CONTRACTS || s.travel || s.over) return false;
+  (s.contracts ??= []).push(c);
+  list.splice(list.indexOf(c), 1);
+  return true;
+}
+export const canDeliver = (s: State, c: Contract) => !s.travel && c.to === s.port && s.cargo[c.good] >= c.qty && s.day <= c.due;
+export function deliver(s: State, id: number): number {
+  const c = s.contracts?.find(x => x.id === id);
+  if (!c || !canDeliver(s, c)) return 0;
+  s.cargo[c.good] -= c.qty;
+  if (!s.cargo[c.good]) s.paid[c.good] = 0;
+  s.cash += c.reward;
+  s.stats.delivered = (s.stats.delivered ?? 0) + 1;
+  s.contracts = s.contracts!.filter(x => x !== c);
+  return c.reward;
+}
+export function abandonContract(s: State, id: number) {
+  s.contracts = (s.contracts ?? []).filter(x => x.id !== id);
+}
+function expireContracts(s: State) {
+  if (!s.contracts?.length) return;
+  const late = s.contracts.filter(c => s.day > c.due);
+  if (!late.length) return;
+  s.contracts = s.contracts.filter(c => s.day <= c.due);
+  (s.expired ??= []).push(...late.map(c => `${c.qty} ${GOOD[c.good].name} to ${PORT[c.to].name}`));
 }
 
 // ---------- Shipyard ----------
@@ -744,6 +819,7 @@ export function badges(s: State): Badge[] {
     { id: 'deal', icon: '💰', name: 'Big Deal', desc: 'Make 5,000 profit in one sale', got: s.stats.bestSale >= 5000 },
     { id: 'builder', icon: '🛠️', name: 'Master Builder', desc: 'Install 8 upgrade levels', got: total >= 8 },
     { id: 'hold', icon: '📦', name: 'Mega Hold', desc: 'Max out the cargo hold', got: s.hold >= HOLD_LEVELS.length - 1 },
+    { id: 'courier', icon: '📋', name: 'Star Courier', desc: 'Deliver 3 contracts', got: (s.stats.delivered ?? 0) >= 3 },
   ];
 }
 

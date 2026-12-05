@@ -436,3 +436,31 @@ input[type=range] { width: 100%; accent-color: var(--violet); height: 32px; }
 .today { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: rgba(255,209,102,.18); color: var(--gold); vertical-align: middle; }
 .quick.step { align-items: center; justify-content: flex-start; }
 .quick.step .dim { font-size: 13px; margin-right: 2px; }
+
+/* ---------- v1.4: contracts and juice ---------- */
+.jobs { padding: 12px 14px; }
+.jobs-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.jobs-head h3 { font-size: 15px; }
+.jobs-head h3 small { color: var(--dim); font-weight: 600; margin-left: 4px; }
+.jobs ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.jobs li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; background: rgba(255,255,255,.04); font-size: 13.5px; line-height: 1.35; }
+.jobs li.ready { background: rgba(62,240,161,.1); border: 1px solid rgba(62,240,161,.4); animation: readyglow 1.6s ease-in-out infinite; }
+@keyframes readyglow { 50% { box-shadow: 0 0 18px rgba(62,240,161,.35); } }
+.jobs li small { white-space: nowrap; font-size: 12px; }
+.jobs p { margin: 0; font-size: 13px; }
+.jl-meta { display: block; font-size: 12px; color: var(--dim); }
+.offers { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.offer { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 16px; background: rgba(255,255,255,.05); border: 1px solid var(--line); font-size: 14px; line-height: 1.4; }
+.offer small { display: block; margin-top: 2px; font-size: 12px; }
+.advice.job { background: rgba(255,209,102,.1); border-color: rgba(255,209,102,.4); }
+.coin { position: fixed; z-index: 45; pointer-events: none; color: var(--gold); font-weight: 800; font-size: 18px; text-shadow: 0 0 10px rgba(255,209,102,.9); font-style: normal; }
+.spark { position: fixed; z-index: 45; pointer-events: none; width: 7px; height: 7px; border-radius: 50%; }
+#cash-pill.up { animation: cashup .7s ease-out; }
+#cash-pill.down { animation: cashdown .5s ease-out; }
+@keyframes cashup { 30% { border-color: rgba(255,209,102,.9); box-shadow: 0 0 22px rgba(255,209,102,.5); transform: scale(1.06); } }
+@keyframes cashdown { 30% { border-color: rgba(255,93,115,.6); } }
+.port.arrive .planet { animation: arrive .8s cubic-bezier(.2, 1.3, .4, 1); }
+.port.arrive { animation: arriveglow 1.2s ease-out; }
+@keyframes arrive { from { transform: scale(.3) rotate(-30deg); opacity: 0; } }
+@keyframes arriveglow { 0% { box-shadow: 0 0 0 rgba(77,225,255,0); } 30% { box-shadow: 0 0 50px rgba(77,225,255,.45); } }
+@media (max-width: 560px) { .jobs-empty { display: none; } .jobs-head { margin-bottom: 0; } .jobs:has(ul) .jobs-head { margin-bottom: 6px; } }
