@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as E from '../src/engine';
-import { GOOD_IDS, PORTS, HOLD_LEVELS, START_CASH, START_DEBT, type PortId, type GoodId } from '../src/data';
+import { GOOD_IDS, PORTS, HOLD_LEVELS, START_CASH, START_DEBT, GOALS, FREIGHTERS, ENGINE_DAYS, type PortId, type GoodId } from '../src/data';
 
 describe('markets', () => {
   it('buying pushes the price up and selling pushes it down', () => {
@@ -92,8 +92,8 @@ describe('money', () => {
     const s = E.newGame('classic', 1);
     expect(s.debt).toBe(START_DEBT);
     E.advanceDay(s);
-    expect(s.debt).toBe(1020);
-    expect(E.repay(s, 1020)).toBe(true);
+    expect(s.debt).toBe(10200);
+    expect(E.repay(s, 10200)).toBe(true);
     expect(s.debt).toBe(0);
   });
 
@@ -127,7 +127,7 @@ describe('money', () => {
 
   it('warehouses store and return goods', () => {
     const s = E.newGame('classic', 1);
-    s.cash = 10000;
+    s.cash = 100000;
     E.buy(s, 'gum', 10);
     expect(E.buyWarehouse(s)).toBe(true);
     expect(E.store(s, 'gum', 10)).toBe(true);
@@ -143,7 +143,7 @@ describe('money', () => {
     s.cash = 3;
     expect(E.isBroke(s)).toBe(true);
     expect(E.rescue(s)).toBe(true);
-    expect(s.cash).toBe(503);
+    expect(s.cash).toBe(5003);
     s.cash = 3;
     expect(E.rescue(s)).toBe(false);
   });
@@ -169,7 +169,7 @@ describe('v1.1 additions', () => {
 
   it('every port posts today’s prices; the scanner forecasts arrival day; one-time buys', () => {
     const s = E.newGame('classic', 9);
-    s.cash = 100000;
+    s.cash = 5e6;
     for (let i = 0; i < 6; i++) E.advanceDay(s);
     expect(E.knownPrices(s, 'halo').day).toBe(s.day);
     expect(E.knownPrices(s, 'halo').sell.ice).toBe(E.sellPrice(s, 'ice', 'halo'));
@@ -213,7 +213,7 @@ describe('v1.1 additions', () => {
 describe('v1.2 additions', () => {
   it('the upgrade tree locks modules behind base upgrades', () => {
     const s = E.newGame('classic', 12);
-    s.cash = 100000;
+    s.cash = 5e6;
     expect(E.upgradeLocked(s, 'turret')).toEqual(['shields', 1]);
     expect(E.upgrade(s, 'turret')).toBe(false);
     E.upgrade(s, 'shields');
@@ -297,7 +297,7 @@ describe('contracts', () => {
     expect(s.stats.delivered).toBe(1);
   });
 
-  it('rewards beat the market, jobs expire and the cap is 3', () => {
+  it('rewards beat the market, jobs expire and the cap is 4', () => {
     let better = 0, n = 0;
     for (let seed = 1; seed < 60; seed++) {
       const s = E.newGame('classic', seed);
@@ -305,10 +305,10 @@ describe('contracts', () => {
     }
     expect(better / n).toBeGreaterThan(0.9);
     const s = E.newGame('classic', 5);
-    s.contracts = [1, 2, 3].map(i => ({ id: 100 + i, good: 'gum' as const, qty: 1, from: 'nova' as const, to: 'moss' as const, reward: 10, due: s.day + i }));
+    s.contracts = [1, 2, 3, 4].map(i => ({ id: 100 + i, good: 'gum' as const, qty: 1, from: 'nova' as const, to: 'moss' as const, reward: 10, due: s.day + i }));
     expect(E.acceptContract(s, E.offersHere(s)[0].id)).toBe(false);
     E.advanceDay(s); E.advanceDay(s);
-    expect(s.contracts!.length).toBe(2);
+    expect(s.contracts!.length).toBe(3);
     expect(s.expired!.length).toBe(1);
   });
 });
@@ -437,6 +437,85 @@ describe('fair for a new captain', () => {
     console.log('naive', (good / trips).toFixed(2), 'profitable trips; scores', totals[0], totals[20], totals[39]);
     expect(good / trips).toBeGreaterThan(0.8);
     expect(totals[4]).toBeGreaterThan(START_CASH - START_DEBT); // even the 10th percentile beats doing nothing
-    expect(totals[20]).toBeGreaterThan(20000);                   // a typical run earns the first star
+    expect(totals[20]).toBeGreaterThan(GOALS.classic[0]);        // a typical run earns the first star
   }, 60000);
+});
+
+describe('v1.6 freight economy', () => {
+  it('a freighter carries food and ice only, charges daily, and must fit your cargo to leave', () => {
+    const s = E.newGame('classic', 3);
+    s.cash = 1e6;
+    expect(E.holdFree(s, 'melon')).toBe(20);
+    expect(E.hireFreighter(s, 2)).toBe(true);
+    expect(E.holdFree(s, 'melon')).toBe(20 + FREIGHTERS[2].cap);
+    expect(E.holdFree(s, 'crystal')).toBe(20);
+    expect(E.buy(s, 'melon', 200)).toBe(true);
+    expect(E.holdUsed(s)).toBe(0);              // all in the freighter
+    expect(E.freighterUsed(s)).toBe(200);
+    expect(E.hireFreighter(s, 1)).toBe(false);  // 200 melons don't fit in a small one + 20 hold
+    expect(E.canDismiss(s)).toBe(false);
+    const cash = s.cash; E.advanceDay(s);
+    expect(cash - s.cash).toBe(FREIGHTERS[2].perDay);
+    E.sell(s, 'melon', 200);
+    expect(E.hireFreighter(s, 0)).toBe(true);
+  });
+
+  it('sold-out markets will not sell; markets with no buyers will not buy', () => {
+    const s = E.newGame('classic', 4);
+    s.cash = 1e6;
+    s.events.push({ id: 900, kind: 'soldout', good: 'crystal', port: s.port, mult: 1.5, start: s.day, end: s.day + 2, text: '' });
+    expect(E.maxBuy(s, 'crystal')).toBe(0);
+    expect(E.buy(s, 'crystal', 1)).toBe(false);
+    E.buy(s, 'parts', 3);
+    s.events.push({ id: 901, kind: 'nobuy', good: 'parts', port: s.port, mult: 0.6, start: s.day, end: s.day + 2, text: '' });
+    expect(E.sell(s, 'parts', 3)).toBe(0);
+    expect(E.eventEffect(s.events[s.events.length - 2])).toContain("can't buy");
+  });
+
+  it('contracts can be filled from your warehouse at the destination and grow with your worth', () => {
+    const s = E.newGame('classic', 8);
+    s.cash = 1e6;
+    E.buyWarehouse(s); E.buy(s, 'gum', 10); E.store(s, 'gum', 10);
+    s.contracts = [{ id: 77, good: 'gum', qty: 10, from: 'moss', to: s.port, reward: 5000, due: s.day + 3 }];
+    expect(E.canDeliver(s, s.contracts[0])).toBe(true);
+    expect(E.deliver(s, 77)).toBe(5000);
+    expect(s.warehouses[s.port]!.gum).toBe(0);
+    const poor = E.newGame('classic', 8), rich = E.newGame('classic', 8);
+    rich.cash = 5e6; rich.offers = {}; E.ensureOffers(rich);
+    const val = (x: E.State) => E.offersHere(x).reduce((a, c) => a + c.reward, 0);
+    expect(val(rich)).toBeGreaterThan(val(poor) * 5);
+  });
+
+  it('bulk hauling with a freighter pays for itself on a good food route', () => {
+    let wins = 0;
+    for (let seed = 1; seed <= 30; seed++) {
+      const s = E.newGame('classic', seed);
+      s.port = 'moss'; s.cash = 60000;
+      E.hireFreighter(s, 2);
+      const start = s.cash;
+      E.buy(s, 'melon', E.maxBuy(s, 'melon'));
+      E.depart(s, 'glitter');
+      if (s.encounter) { const ch = E.encounterChoices(s).filter(c => !c.disabled); E.resolveEncounter(s, (ch.find(c => c.id === 'pay' || c.id === 'around' || c.id === 'pass' || c.id === 'grab') ?? ch[0]).id); }
+      E.arrive(s);
+      E.sell(s, 'melon', s.cargo.melon);
+      if (s.cash - start > 30000) wins++;
+    }
+    expect(wins).toBeGreaterThan(24);
+  });
+});
+
+describe('engines', () => {
+  it('every engine level makes some trips whole days shorter and never longer', () => {
+    for (let lvl = 1; lvl < ENGINE_DAYS.length; lvl++) {
+      let shorter = 0;
+      for (const a of PORTS) for (const b of PORTS) {
+        if (a.id === b.id) continue;
+        const s = { ...E.newGame('classic', 1), port: a.id };
+        const before = E.travelDays({ ...s, engine: lvl - 1 } as E.State, b.id), after = E.travelDays({ ...s, engine: lvl } as E.State, b.id);
+        expect(after).toBeLessThanOrEqual(before);
+        if (after < before) shorter++;
+      }
+      expect(shorter).toBeGreaterThan(5);
+    }
+  });
 });

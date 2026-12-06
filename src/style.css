@@ -513,3 +513,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, [tabindex]:focus-vis
 .cmp tr.best td { background: rgba(80,230,160,.08); }
 .cmp tr.best td:first-child { box-shadow: inset 3px 0 0 #50e6a0; }
 .prices .bp i { font-style: normal; font-size: 11px; opacity: .6; margin-right: 3px; }
+/* v1.6: news effects, freighter */
+#news li .eff { display: block; margin-top: 4px; font-size: 12px; color: #9fe7ff; opacity: .9; }
+#news li .eff.mine { color: #ffd166; font-weight: 600; }
+.port-info .tags .chip { min-height: 36px; padding: 6px 12px; font-size: 13px; }
+.yard-ship { --ship-u: 1.15px; text-align: center; margin: 4px 0 6px; padding: 14px 8px 8px; border-radius: 22px; background: radial-gradient(ellipse at 50% 45%, rgba(77,225,255,.12), transparent 70%); }
+.yard-ship .shipart { min-height: 60px; }
+.yard-ship p { margin: 8px 0 0; font-size: 13px; }
+.ship .myship .shipart { filter: drop-shadow(0 0 10px rgba(77,225,255,.6)); }
+.ship:has(.myship.long) { width: 96px; }
+.ship:has(.myship.convoy) { width: 150px; }
+@media (max-width: 480px) { .ship:has(.myship.long) { width: 80px; } .ship:has(.myship.convoy) { width: 120px; } }
+.offer .btn, .offer .chip { white-space: nowrap; flex: none; }

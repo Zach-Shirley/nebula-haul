@@ -2,16 +2,18 @@ import '@fontsource/outfit/400.css';
 import '@fontsource/outfit/600.css';
 import '@fontsource/outfit/800.css';
 import './style.css';
+import './visual.css';
+import { shipArt, type ShipLook } from './shipArt';
 import * as E from './engine';
 import {
-  GOODS, GOOD, PORTS, PORT, MODES, HOLD_LEVELS, ENGINE_LEVELS, WAREHOUSE_COST, WAREHOUSE_SPACE, INTEREST,
+  GOODS, GOOD, PORTS, PORT, MODES, HOLD_LEVELS, ENGINE_LEVELS, ENGINE_DAYS, WAREHOUSE_COST, WAREHOUSE_SPACE, INTEREST, FREIGHTERS,
   GOALS, starsFor, rankFor, dailyKey, dailySeed, type GoodId, type PortId, type ModeId,
 } from './data';
 import { unlock, sfx, setMusic, setSfx } from './audio';
 import { startStars } from './stars';
 
 // ---------- Storage ----------
-const SAVE_KEY = 'nebula-haul:save:v1', SCORE_KEY = 'nebula-haul:scores:v1', SET_KEY = 'nebula-haul:settings:v1';
+const SAVE_KEY = 'nebula-haul:save:v2', SCORE_KEY = 'nebula-haul:scores:v2', SET_KEY = 'nebula-haul:settings:v1';
 interface ScoreRow { score: number; rank: string; date: string; stars?: number; daily?: string }
 const settings = { music: true, sfx: true, seenHow: false, ...readJSON<Record<string, boolean>>(SET_KEY, {}) };
 function readJSON<T>(k: string, d: T): T { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) as T : d; } catch { return d; } }
@@ -23,7 +25,7 @@ let S: E.State | null = null;
 function save() { if (S && !S.over) writeJSON(SAVE_KEY, S); }
 function loadSave(): E.State | null {
   const s = readJSON<E.State | null>(SAVE_KEY, null);
-  return s && s.v === 1 && !s.over ? E.migrate(s) : null;
+  return s && s.v === 2 && !s.over ? E.migrate(s) : null;
 }
 const todayLabel = () => new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 const starStr = (n: number) => '★'.repeat(n) + '☆'.repeat(3 - n);
@@ -47,6 +49,13 @@ function planet(p: PortId, size = 96) {
 
 let shipN = 0;
 /** The player's ship, drawn in SVG: sleek hull, neon fins, flickering engine flame. Points right. */
+/** What the player's ship looks like right now: every upgrade shows on it. */
+function look(s: E.State | null): ShipLook {
+  if (!s) return { hold: 0, engine: 0, shields: 0, turret: 0, decoys: 0, afterburner: 0, scanner: 0, computer: 0, freighter: 0 };
+  return { hold: Math.round(s.hold * 5 / (HOLD_LEVELS.length - 1)), engine: s.engine, shields: s.shields, turret: s.turret ?? 0, decoys: s.decoys ?? 0,
+    afterburner: s.afterburner ?? 0, scanner: s.scanner ?? 0, computer: s.computer ?? 0, freighter: s.freighter ?? 0 };
+}
+function myShip() { const s = S; return `<div class="myship ${s?.freighter ? 'convoy' : ''} ${s && s.hold >= 2 ? 'long' : ''}">${shipArt(look(s))}</div>`; }
 function shipSvg(cls = '') {
   const n = ++shipN;
   return `<svg class="shipsvg ${cls}" viewBox="0 0 120 60" aria-hidden="true">
@@ -168,15 +177,18 @@ function showHow() {
     <ul class="how">
       <li><b>Buy low, sell high.</b> Every port makes some goods cheap and pays a lot for others. Open the <b>Star Map</b>: it shows what every port pays today, and the green numbers are your profit per crate. Easy first trip: Moon Melons from Mossmoon to Glitter Reef.</li>
       <li><b>A shop always buys back for less than it sells.</b> Selling where you bought loses a little. Profit comes from selling at a port that wants your goods.</li>
-      <li><b>Watch the news.</b> Shortages make prices shoot up. Rumors tell you what's coming in a day or two.</li>
+      <li><b>You trade whole freight crates.</b> Cheap food crates suit a small budget; Fusion Cores and Alien Relics cost a fortune but make the biggest profits per crate. A bigger hold is the key upgrade.</li>
+      <li><b>Hire a 🚛 Bulk Freighter</b> at any bank to haul hundreds of food and ice crates on top of your hold. Great for melon runs; it costs a fee each day.</li>
+      <li><b>Watch the news.</b> Each item says what it means for you: price jumps, markets that are <b>sold out</b> (you can't buy there, but they pay extra) or have <b>no buyers</b> (you can't sell there). Rumors tell you what's coming in a day or two.</li>
+      <li><b>Wait a day</b> when it helps: let a rumored price spike arrive, let a pirate raid pass, or let a price you pushed by trading a huge pile settle back.</li>
       <li><b>Prices are set once a day.</b> They only move during a day when you buy or sell a big pile, and then only a little.</li>
       <li><b>Flying takes days.</b> Pirates and storms can strike on the way. Upgrade your <b>cargo hold</b>, <b>engines</b>, <b>shields</b>, a <b>Trade Scanner</b> and <b>Decoy Balloons</b> at a shipyard. Watch for pirate raids and patrols in the news.</li>
       <li><b>Your loan grows ${Math.round(INTEREST * 100)}% every day.</b> Borrowing to fill a bigger hold is a fine plan; pay it back before the run ends.</li>
-      <li><b>Take contracts.</b> Ports post delivery jobs: bring the goods before the deadline for a big bonus. You can carry 3 at once.</li>
+      <li><b>Take contracts.</b> Ports post delivery jobs that grow as you get richer: bring the goods before the deadline for a big bonus. You can carry 4 at once, and goods in your warehouse at the destination count.</li>
       <li><b>Earn stars.</b> Each run length has three goals. Hit them for ★★★.</li>
       <li><b>Score</b> = your credits + cargo and stored goods (sold for you at the end) − debt.</li>
     </ul>
-    <p class="keys">Keys: ↑↓ pick a good · B buy · S sell · T travel · W wait · Y shipyard · L bank · H storage · J jobs · Esc menu</p>
+    <p class="keys">Keys: ↑↓ pick a good · B buy · S sell · T travel · W wait · Y shipyard · L bank · H storage · J jobs · F freighter · Esc menu</p>
     <button class="btn primary" data-close data-autofocus>Let's go!</button>
     <p class="dim" style="text-align:center;margin-top:8px">Press Enter or Esc to start.</p>`,
   { keys: e => { if (e.key === 'Enter') { closeModal(); return true; } } });
@@ -225,7 +237,7 @@ function render() {
     <div class="pill day ${left <= 3 ? 'warn' : ''}"><small>Day</small><b>${s.day}<i>/${s.maxDays}</i></b></div>
     <div class="pill" id="cash-pill"><small>Credits</small><b title="${fmt(s.cash)}" id="cash-b">${crs(shownCash ?? s.cash)}</b></div>
     <div class="pill ${s.debt > 0 ? 'debt' : 'clear'}"><small>Debt</small><b title="${fmt(s.debt)}">${s.debt > 0 ? crs(s.debt) : 'None'}</b></div>
-    <div class="pill"><small>Hold</small><b>${E.holdUsed(s)}<i>/${E.holdCap(s)}</i></b></div>
+    <div class="pill"><small>Hold${s.freighter ? ` · 🚛 ${E.freighterUsed(s)}/${E.freighterCap(s)}` : ''}</small><b>${E.holdUsed(s)}<i>/${E.holdCap(s)}</i></b></div>
     <button class="pill icon" id="menu-btn" aria-label="Menu">☰</button>`;
   $('#menu-btn').onclick = () => { sfx('click'); showMenu(); };
   tweenCash(s.cash);
@@ -238,8 +250,9 @@ function render() {
       <small class="eyebrow">Docked at</small>
       <h2>${p.name}</h2>
       <p>${p.blurb}</p>
-      <div class="tags">${tags.map(t => `<span>${t}</span>`).join('')}</div>
+      <div class="tags">${tags.map(t => `<span>${t}</span>`).join('')}${p.bank || s.freighter ? `<button class="chip" id="hire-f">🚛 ${s.freighter ? `${FREIGHTERS[s.freighter].name} · ${fmt(FREIGHTERS[s.freighter].perDay)}/day` : 'Hire a freighter'}</button>` : ''}</div>
     </div>`;
+  $('#hire-f')?.addEventListener('click', () => { sfx('click'); showFreighter(); });
 
   const worth = E.score(s).total, goals = GOALS[s.mode], got = starsFor(s.mode, worth);
   const next = goals[got], prev = got ? goals[got - 1] : 0;
@@ -250,17 +263,18 @@ function render() {
 
   renderJobs();
   if (s.expired?.length) { for (const t of s.expired) toast(`📋 Contract expired: ${t}`, 'bad'); s.expired = []; }
+  if (s.notes?.length) { for (const t of s.notes) toast(t, 'bad'); s.notes = []; }
 
   const items = E.news(s);
-  $('#news').innerHTML = `<h3>📡 Galaxy News</h3>${items.length ? `<ul>${items.slice(0, 4).map(n => `
-    <li class="${n.status} ${n.event.kind}"><span class="badge">${n.event.kind === 'raid' ? '☠️ ' : n.event.kind === 'calm' ? '🛡️ ' : ''}${n.status === 'rumor' ? `Rumor · in ${n.days}d` : `Now · ${n.days}d left`}</span>${esc(n.text)}</li>`).join('')}</ul>`
+  $('#news').innerHTML = `<h3>📡 Galaxy News</h3>${items.length ? `<ul>${items.slice(0, 5).map(n => `
+    <li class="${n.status} ${n.event.kind}"><span class="badge">${n.status === 'rumor' ? `Rumor · in ${n.days}d` : `Now · ${n.days}d left`}</span>${esc(n.text)}<small class="eff ${n.event.good && s.cargo[n.event.good] ? 'mine' : ''}">${E.eventEffect(n.event)}${n.event.good && s.cargo[n.event.good] ? ' · you carry this!' : ''}</small></li>`).join('')}</ul>`
     : '<p class="dim">Quiet day in the galaxy.</p>'}
-    ${E.isBroke(s) ? `<div class="broke"><p>😬 <b>You're out of credits</b> and have nothing to sell.</p><button class="btn primary small" id="rescue">${s.rescued ? 'End this run' : 'Call Space Rescue (+500, added to debt)'}</button></div>` : ''}
+    ${E.isBroke(s) ? `<div class="broke"><p>😬 <b>You're out of credits</b> and have nothing to sell.</p><button class="btn primary small" id="rescue">${s.rescued ? 'End this run' : 'Call Space Rescue (+5,000, added to debt)'}</button></div>` : ''}
     ${left <= 3 ? `<p class="warnline">${left === 0 ? '🏁 Last day! Sell up, then finish your run.' : `⏳ ${left} day${left > 1 ? 's' : ''} left. Anything still in your hold is sold for you at the end.`}</p>` : ''}`;
 
   $('#rescue')?.addEventListener('click', () => {
     if (s.rescued) { confirmFinish(); return; }
-    E.rescue(s); sfx('cash'); render(); toast('Space Rescue tows you a 500 credit loan. Spend it wisely!', 'good');
+    E.rescue(s); sfx('cash'); render(); toast('Space Rescue tows you a 5,000 credit loan. Spend it wisely!', 'good');
   });
   renderMarket();
 
@@ -290,14 +304,14 @@ function renderMarket() {
     <div class="rows">${GOODS.map(g => {
       const own = s.cargo[g.id], b = E.buyPrice(s, g.id), sp = E.sellPrice(s, g.id), tr = E.trend(s, g.id), e = ev(g.id);
       const pl = own ? (sp >= s.paid[g.id] ? 'up' : 'down') : '';
-      const canBuy = E.maxBuy(s, g.id) > 0;
+      const canBuy = E.maxBuy(s, g.id) > 0, soldOut = !E.canBuyHere(s, g.id), noBuyers = !E.canSellHere(s, g.id);
       return `<div class="good ${sel === g.id ? 'sel' : ''}" data-g="${g.id}">
         <div class="emoji">${g.emoji}</div>
-        <div class="gname"><b>${g.name}${e ? `<span class="hot ${e.mult > 1 ? 'hi' : 'lo'}">${e.mult > 1 ? '🔥' : '❄️'}</span>` : ''}</b>
-          <small>${own ? `You have <b>${own}</b> · paid ${fmt(s.paid[g.id])} each` : 'You have 0'}</small></div>
+        <div class="gname"><b>${g.name}${e ? `<span class="hot ${e.mult > 1 ? 'hi' : 'lo'}">${soldOut || noBuyers ? '🚫' : e.mult > 1 ? '🔥' : '❄️'}</span>` : ''}</b>
+          <small>${soldOut ? '<b class="neg">Sold out here today</b> · ' : noBuyers ? '<b class="neg">No buyers here today</b> · ' : ''}${own ? `You have <b>${own}</b> · paid ${fmt(s.paid[g.id])} each` : 'You have 0'}${g.bulk && s.freighter ? ' · 🚛' : ''}</small></div>
         <div class="prices"><span class="bp"><i>buy</i> ${cr(b)}</span><span class="sp ${pl}">sell ${fmt(sp)}</span>
           ${tr ? `<span class="tr ${tr > 0 ? 'up' : 'down'}">${tr > 0 ? '▲' : '▼'}</span>` : ''}</div>
-        <div class="gbtns"><button class="mini buy ${canBuy ? '' : 'dimmed'}" data-buy="${g.id}">Buy</button><button class="mini sell" data-sell="${g.id}" ${own ? '' : 'disabled'}>Sell</button></div>
+        <div class="gbtns"><button class="mini buy ${canBuy ? '' : 'dimmed'}" data-buy="${g.id}" ${soldOut ? 'disabled' : ''}>Buy</button><button class="mini sell" data-sell="${g.id}" ${own && !noBuyers ? '' : 'disabled'}>Sell</button></div>
       </div>`;
     }).join('')}</div>`;
   $('#market').querySelectorAll<HTMLElement>('.good').forEach(r => r.onclick = ev2 => {
@@ -311,10 +325,11 @@ function renderMarket() {
 // ---------- Trade sheet ----------
 function showTrade(mode: 'buy' | 'sell', g: GoodId) {
   const s = S!;
-  const max = mode === 'buy' ? E.maxBuy(s, g) : s.cargo[g];
+  const max = mode === 'buy' ? E.maxBuy(s, g) : E.canSellHere(s, g) ? s.cargo[g] : 0;
   if (max <= 0) {
     sfx('error');
-    toast(mode === 'buy' ? (E.holdFree(s) <= 0 ? 'Your hold is full!' : 'Not enough credits.') : `You have no ${GOOD[g].name}.`, 'bad');
+    toast(mode === 'buy' ? (!E.canBuyHere(s, g) ? `${GOOD[g].name} are sold out here today.` : E.holdFree(s, g) <= 0 ? (GOOD[g].bulk ? 'Your hold and freighter are full!' : 'Your hold is full! (A freighter only carries food and ice.)') : 'Not enough credits.')
+      : !E.canSellHere(s, g) && s.cargo[g] ? `Nobody at ${PORT[s.port].name} is buying ${GOOD[g].name} today.` : `You have no ${GOOD[g].name}.`, 'bad');
     return;
   }
   sfx('click');
@@ -347,7 +362,7 @@ function showTrade(mode: 'buy' | 'sell', g: GoodId) {
     const total = mode === 'buy' ? E.quoteBuy(s, g, qty) : E.quoteSell(s, g, qty);
     const profit = mode === 'sell' && s.paid[g] ? total - Math.round(s.paid[g] * qty) : null;
     $('#sum').innerHTML = (mode === 'buy'
-      ? `<div><span>Total cost</span><b>${cr(total)}</b></div><div><span>Credits after</span><b>${cr(s.cash - total)}</b></div><div><span>Hold after</span><b>${E.holdUsed(s) + qty}/${E.holdCap(s)}</b></div>`
+      ? `<div><span>Total cost</span><b>${cr(total)}</b></div><div><span>Credits after</span><b>${cr(s.cash - total)}</b></div><div><span>Space left after</span><b>${E.holdFree(s, g) - qty} crates</b></div>`
       : `<div><span>You get</span><b>${cr(total)}</b></div>${profit !== null ? `<div><span>Profit</span><b class="${profit >= 0 ? 'pos' : 'neg'}">${profit >= 0 ? '+' : '−'}${fmt(Math.abs(profit))}</b></div>` : ''}<div><span>Credits after</span><b>${cr(s.cash + total)}</b></div>`) + (qty > 1 ? `<p class="dim avg-note">Big orders move the price: about ${fmt(Math.round(total / qty))} each on average.</p>` : '');
     const go = $<HTMLButtonElement>('#go');
     go.textContent = qty ? `${mode === 'buy' ? 'Buy' : 'Sell'} ${qty}` : 'Pick an amount';
@@ -364,10 +379,10 @@ function showTrade(mode: 'buy' | 'sell', g: GoodId) {
       const got = E.sell(s, g, qty);
       if (got) {
         const profit = got - paid;
-        sfx(profit > 500 ? 'cash' : 'sell');
+        sfx(profit > 5000 ? 'cash' : 'sell');
         closeModal(); render();
         floatText(document.querySelector(`.good[data-g="${g}"]`) ?? row, `+${fmt(got)}`, true);
-        coinBurst(document.querySelector(`.good[data-g="${g}"]`), Math.min(14, 4 + Math.floor(Math.max(0, profit) / 400)));
+        coinBurst(document.querySelector(`.good[data-g="${g}"]`), Math.min(14, 4 + Math.floor(Math.max(0, profit) / 8000)));
         if (paid) toast(profit >= 0 ? `Profit <b>+${fmt(profit)}</b> on ${GOOD[g].name}!` : `Lost <b>${fmt(-profit)}</b> on ${GOOD[g].name}.`, profit >= 0 ? 'good' : 'bad');
       }
     }
@@ -392,7 +407,7 @@ function showMap(initial?: PortId) {
       <defs>${PORTS.map(p => `<radialGradient id="pg-${p.id}" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="${p.colors[0]}"/><stop offset=".55" stop-color="${p.colors[1]}"/><stop offset="1" stop-color="${p.colors[2]}"/></radialGradient>`).join('')}</defs>
       ${others.map(p => {
         const ok = E.canTravel(s, p.id), d = E.travelDays(s, p.id);
-        const mx = (here.x + p.x) / 2, my = (here.y + p.y) / 2;
+        const mx = here.x + (p.x - here.x) * 0.6, my = here.y + (p.y - here.y) * 0.6; // nearer the destination, clear of your own port's label
         return `<line x1="${here.x}" y1="${here.y}" x2="${p.x}" y2="${p.y}" class="route ${target === p.id ? 'on' : ''} ${ok ? '' : 'off'}"/>
           <g class="dlabel ${target === p.id ? 'on' : ''}"><rect x="${mx - 5}" y="${my - 3.4}" width="10" height="6.8" rx="3.4"/><text x="${mx}" y="${my + 1.6}">${d}d</text></g>`;
       }).join('')}
@@ -415,15 +430,16 @@ function showMap(initial?: PortId) {
           <p class="dim">${d} day${d > 1 ? 's' : ''} · arrive day ${s.day + d} · pirates <b class="risk-${risk}">${risk}</b>${t.shipyard ? ' · 🛠️' : ''}${t.bank ? ' · 🏦' : ''}</p></div></div>
         ${(s.contracts ?? []).filter(c => c.to === target).map(c => `<p class="advice job">📋 Contract: deliver ${c.qty} ${GOOD[c.good].emoji} here by day ${c.due} for <b class="pos">+${fmt(c.reward)}</b> (you have ${s.cargo[c.good]})</p>`).join('')}
         ${hints && hints[target] ? `<p class="advice">🧠 ${hints[target]!.profit > 0 ? `Best haul: ${hints[target]!.good ? `buy ${GOOD[hints[target]!.good!].emoji} ${GOOD[hints[target]!.good!].name} here` : 'sell your cargo there'} for about <b class="pos">+${fmt(hints[target]!.profit)}</b>` : 'No profitable haul to here right now.'}</p>` : ''}
+        ${(() => { const c = E.tripCosts(s, target!); return c.fee || c.interest ? `<p class="fine trip-cost">On the way: ${c.fee ? `🚛 freighter fees ${fmt(c.fee)}` : ''}${c.fee && c.interest ? ' · ' : ''}${c.interest ? `loan interest about ${fmt(c.interest)}` : ''}${c.fee > s.cash ? ' <b class="neg">(more than your credits: the rest goes on your loan)</b>' : ''}</p>` : ''; })()}
         <button class="btn primary big" id="launch" data-autofocus ${ok ? '' : 'disabled'}>${ok ? `Launch to ${t.name} 🚀` : 'Not enough days left'}</button>
         ${evs.length ? `<div class="dest-news">${evs.slice(0, 2).map(n => `<span class="${n.status}">${n.status === 'rumor' ? `Rumor (in ${n.days}d)` : 'Now'}: ${esc(n.text)}</span>`).join('')}</div>` : ''}
         <table class="cmp"><thead><tr><th>Good</th><th>Buy here</th><th>${live ? `There, day ${seen.day}` : 'Sells there'}</th><th>Profit each</th></tr></thead><tbody>
-        ${(() => { const gains = GOODS.map(g => s.cargo[g.id] ? -Infinity : seen.sell[g.id] - E.buyPrice(s, g.id)); const top = Math.max(...gains); return GOODS.map((g, gi) => {
-          const hereB = E.buyPrice(s, g.id), thereS: number | undefined = seen.sell[g.id], best = top > 0 && gains[gi] === top;
+        ${(() => { const ok = (g: GoodId) => E.canSellHere(s, g, target!), gains = GOODS.map(g => s.cargo[g.id] || !ok(g.id) || !E.canBuyHere(s, g.id) ? -Infinity : seen.sell[g.id] - E.buyPrice(s, g.id)); const top = Math.max(...gains); return GOODS.map((g, gi) => {
+          const hereB = E.buyPrice(s, g.id), thereS: number | undefined = ok(g.id) ? seen.sell[g.id] : undefined, best = top > 0 && gains[gi] === top;
           const gain = thereS !== undefined ? thereS - hereB : 0;
           const ownGain = s.cargo[g.id] && thereS !== undefined ? thereS - s.paid[g.id] : null;
-          return `<tr class="${s.cargo[g.id] ? 'own' : ''}${best ? ' best' : ''}"><td>${g.emoji} <span class="gn">${g.name}</span>${s.cargo[g.id] ? ` <small>×${s.cargo[g.id]}</small>` : ''}</td><td>${fmt(hereB)}</td><td>${thereS !== undefined ? fmt(thereS) : '?'}</td>
-            <td class="${(ownGain ?? gain) > 0 ? 'pos' : 'neg'}">${thereS === undefined ? '' : `${(ownGain ?? gain) > 0 ? '+' : '−'}${fmt(Math.abs(ownGain ?? gain))}${best ? ' ⭐' : ''}`}</td></tr>`;
+          return `<tr class="${s.cargo[g.id] ? 'own' : ''}${best ? ' best' : ''}"><td>${g.emoji} <span class="gn">${g.name}</span>${s.cargo[g.id] ? ` <small>×${s.cargo[g.id]}</small>` : ''}</td><td>${E.canBuyHere(s, g.id) ? fmt(hereB) : '<span class="neg">sold out</span>'}</td><td>${thereS !== undefined ? fmt(thereS) : '<span class="neg">🚫 no buyers</span>'}</td>
+            <td class="${(ownGain ?? gain) > 0 ? 'pos' : 'neg'}">${thereS === undefined || (ownGain === null && !E.canBuyHere(s, g.id)) ? '' : `${(ownGain ?? gain) > 0 ? '+' : '−'}${fmt(Math.abs(ownGain ?? gain))}${best ? ' ⭐' : ''}`}</td></tr>`;
         }).join(''); })()}</tbody></table>
         <p class="fine">${live ? `📡 Your Trade Scanner shows the prices for the day you arrive (day ${seen.day}), including the news.` : `Today's prices there. They can drift a little by the time you arrive, and the news can move them more. ⭐ = best profit per crate. A Trade Scanner shows arrival-day prices.`}</p>
         `;
@@ -461,7 +477,7 @@ function launch(to: PortId) {
   const days = s.travel!.days;
   const ov = $('#travel');
   ov.innerHTML = `<div class="trip">
-    <div class="trip-ends">${planet(from, 54)}<div class="lane"><div class="ship">${shipSvg()}</div></div>${planet(to, 54)}</div>
+    <div class="trip-ends">${planet(from, 54)}<div class="lane"><div class="ship">${myShip()}</div></div>${planet(to, 54)}</div>
     <p class="trip-names"><span>${PORT[from].name}</span><span>${PORT[to].name}</span></p>
     <h2 id="tday">Day ${startDay}</h2></div>`;
   ov.classList.add('show');
@@ -485,7 +501,7 @@ function resumeTrip() {
   if (!s.travel) return;
   const ov = $('#travel');
   ov.innerHTML = `<div class="trip">
-    <div class="trip-ends">${planet(s.travel.from, 54)}<div class="lane"><div class="ship" style="left:55%">${shipSvg()}</div></div>${planet(s.travel.to, 54)}</div>
+    <div class="trip-ends">${planet(s.travel.from, 54)}<div class="lane"><div class="ship" style="left:55%">${myShip()}</div></div>${planet(s.travel.to, 54)}</div>
     <p class="trip-names"><span>${PORT[s.travel.from].name}</span><span>${PORT[s.travel.to].name}</span></p>
     <h2 id="tday">Day ${s.day}</h2></div>`;
   ov.classList.add('show');
@@ -576,7 +592,7 @@ function renderJobs() {
     ${active.length ? `<ul>${active.map(c => {
       const ok = E.canDeliver(s, c), here = c.to === s.port;
       return `<li class="${ok ? 'ready' : ''}"><div>${jobLine(c)}</div>${ok ? `<button class="btn primary small" data-deliver="${c.id}">Deliver</button>`
-        : here ? `<small class="neg">Need ${c.qty - s.cargo[c.good]} more</small>` : `<small class="dim">have ${s.cargo[c.good]}/${c.qty}</small>`}</li>`;
+        : here ? `<small class="neg">Need ${c.qty - E.deliverable(s, c)} more</small>` : `<small class="dim">have ${s.cargo[c.good]}/${c.qty}</small>`}</li>`;
     }).join('')}</ul>` : '<p class="dim jobs-empty">No jobs yet. Ports post delivery jobs with big rewards.</p>'}`;
   $('#job-board').onclick = () => { sfx('click'); showJobs(); };
   el.querySelectorAll<HTMLElement>('[data-deliver]').forEach(b => b.onclick = () => doDeliver(+b.dataset.deliver!, b));
@@ -594,12 +610,12 @@ function showJobs() {
   const s = S!;
   const offers = E.offersHere(s), active = s.contracts ?? [], full = active.length >= E.MAX_CONTRACTS;
   openModal(`<h2>📋 Job board · ${PORT[s.port].name}</h2>
-    <p class="tag">Bring the goods to the port before the deadline. You hand the goods over and get paid the reward, so buy them as cheaply as you can!</p>
+    <p class="tag">Bring the goods to the port before the deadline. You hand the goods over and get paid the reward, so buy them as cheaply as you can! Goods in your warehouse at that port count too. Bigger captains get bigger jobs.</p>
     ${offers.length ? `<div class="offers">${offers.map(c => {
       const need = Math.max(0, c.qty - s.cargo[c.good]), cost = E.quoteBuy(s, c.good, need);
-      const short = need > 0 && cost > s.cash, room = need > E.holdFree(s);
-      return `<div class="offer ${short || room ? 'warn' : ''}"><div>${jobLine(c)}<small class="dim">${E.travelDays(s, c.to)} days away · ${need ? `buying ${need} here costs about ${fmt(cost)}` : 'you already have them!'}${s.cargo[c.good] && need ? ` · you have ${s.cargo[c.good]}` : ''}</small>
-        ${short ? `<small class="neg">⚠️ You can't afford ${need} here yet (you have ${fmt(s.cash)}). Earn more first or find them cheaper.</small>` : room ? `<small class="neg">⚠️ Not enough free space in your hold (${E.holdFree(s)} free).</small>` : ''}</div>
+      const short = need > 0 && E.canBuyHere(s, c.good) && cost > s.cash, room = need > E.holdFree(s, c.good);
+      return `<div class="offer ${short || room ? 'warn' : ''}"><div>${jobLine(c)}<small class="dim">${E.travelDays(s, c.to)} days away · ${!need ? 'you already have them!' : !E.canBuyHere(s, c.good) ? `sold out here today: buy ${need} somewhere else` : `buying ${need} here costs about ${fmt(cost)}`}${s.cargo[c.good] && need ? ` · you have ${s.cargo[c.good]}` : ''}</small>
+        ${short ? `<small class="neg">⚠️ You can't afford ${need} here yet (you have ${fmt(s.cash)}). Earn more first or find them cheaper.</small>` : room ? `<small class="neg">⚠️ Not enough free space (${E.holdFree(s, c.good)} free).${GOOD[c.good].bulk ? ' A bulk order: hire a 🚛 freighter at any bank.' : ''}</small>` : ''}</div>
         <button class="btn ${full ? '' : 'primary'} small" data-accept="${c.id}" ${full ? 'disabled' : ''}>Accept</button></div>`;
     }).join('')}</div>${full ? `<p class="fine">You already have ${E.MAX_CONTRACTS} contracts. Finish or drop one first.</p>` : ''}` : '<p class="dim">No new jobs here today. Check back tomorrow or at another port.</p>'}
     ${active.length ? `<h3>Your contracts</h3><div class="offers">${active.map(c => `<div class="offer"><div>${jobLine(c)}</div>${E.canDeliver(s, c) ? `<button class="btn primary small" data-deliver="${c.id}">Deliver</button>` : `<button class="chip" data-drop="${c.id}">Drop</button>`}</div>`).join('')}</div>` : ''}
@@ -677,9 +693,18 @@ function showShipyard() {
     return;
   }
   const has = (u: E.UpgradeId) => E.level(s, u) > 0;
+  // Engines shorten trips in whole days, so show exactly which trips from here get shorter.
+  const tripDays = (lvl: number) => PORTS.filter(x => x.id !== s.port).map(x => ({ x, d: E.travelDays({ ...s, engine: lvl } as E.State, x.id) }));
+  function tripsNow() { const t = tripDays(s.engine), lo = Math.min(...t.map(a => a.d)), hi = Math.max(...t.map(a => a.d)); return `trips from here take ${lo === hi ? lo : `${lo}–${hi}`} day${hi > 1 ? 's' : ''}`; }
+  function tripsNext() {
+    const a = tripDays(s.engine), b = tripDays(s.engine + 1);
+    const ch = a.map((t, i) => ({ ...t, n: b[i].d })).filter(t => t.n < t.d);
+    const rule = [2, 3, 4, 5].map(d => [d, ENGINE_DAYS[s.engine][d - 1], ENGINE_DAYS[s.engine + 1][d - 1]]).filter(([, x, y]) => y < x).map(([d, , y]) => `${d}-day trips take ${y}`).join(', ');
+    return `${rule}.${ch.length ? ` From here: ${ch.map(t => `${t.x.name} <b>${t.d}→${t.n}</b>`).join(' · ')} days.` : ''} Better escapes too.`;
+  }
   const info: Record<E.UpgradeId, { icon: string; name: string; now: string; next: string }> = {
     hold: { icon: '📦', name: 'Cargo Hold', now: `${HOLD_LEVELS[s.hold]} crates`, next: s.hold + 1 < HOLD_LEVELS.length ? `${HOLD_LEVELS[s.hold + 1]} crates` : '' },
-    engine: { icon: '🔥', name: 'Engines', now: `${Math.round((1 - ENGINE_LEVELS[s.engine]) * 100)}% faster trips`, next: s.engine + 1 < ENGINE_LEVELS.length ? `${Math.round((1 - ENGINE_LEVELS[s.engine + 1]) * 100)}% faster, better escapes` : '' },
+    engine: { icon: '🔥', name: 'Engines', now: tripsNow(), next: s.engine + 1 < ENGINE_LEVELS.length ? tripsNext() : '' },
     afterburner: { icon: '☄️', name: 'Afterburner', now: has('afterburner') ? 'Escapes and asteroid runs +20%' : 'Not installed', next: has('afterburner') ? '' : 'Escape pirates and dodge asteroids far more often' },
     shields: { icon: '🛡️', name: 'Shields', now: `Level ${s.shields}`, next: s.shields < 3 ? `Level ${s.shields + 1}: win more fights, lose less in storms` : '' },
     turret: { icon: '🔫', name: 'Laser Turret', now: has('turret') ? 'Fights +22%' : 'Not installed', next: has('turret') ? '' : 'Win far more pirate fights (and their loot)' },
@@ -701,7 +726,9 @@ function showShipyard() {
       <div class="pips">${Array.from({ length: max }, (_, k) => `<i class="${k < lvl ? 'on' : ''}"></i>`).join('')}</div>
       <small>${lvl || max > 1 ? `Now: ${c.now}` : ''}${c.next ? `${lvl || max > 1 ? '<br>Next: ' : ''}${c.next}` : ''}</small></div>${action}</div>`;
   };
-  openModal(`<h2>🛠️ ${p.name} Shipyard</h2><p class="tag">You have ${cr(s.cash)}. Some modules unlock after a base upgrade.</p>
+  openModal(`<h2>🛠️ ${p.name} Shipyard</h2>
+    <div class="yard-ship">${shipArt(look(s), { cls: 'grow', flame: false })}<p class="dim">Your ship: ${HOLD_LEVELS[s.hold]}-crate hold · ${['basic engines', 'Engines I', 'Engines II', 'Engines III'][s.engine]}${s.shields ? ` · Shields ${s.shields}` : ''}${s.freighter ? ` · towing a ${FREIGHTERS[s.freighter].name}` : ''}</p></div>
+    <p class="tag">You have ${cr(s.cash)}. Every upgrade shows on your ship. Some modules unlock after a base upgrade.</p>
     <div class="tree">${branches.map(([name, ids]) => `<section class="branch"><h3>${name}</h3>${ids.map((u, i) => node(u, i > 0)).join('')}</section>`).join('')}</div>
     <button class="btn ghost" data-close data-autofocus>Done</button>`,
   { cls: 'yard', keys: e => { const n = parseInt(e.key, 10); if (n >= 1 && n <= order.length) { buyUp(order[n - 1]); return true; } } });
@@ -725,10 +752,10 @@ function showBank() {
     <div class="bank-stats"><div><small>Credits</small><b>${cr(s.cash)}</b></div><div><small>Debt</small><b class="${s.debt ? 'neg' : 'pos'}">${s.debt ? cr(s.debt) : 'None!'}</b></div></div>
     <p class="tag">${s.debt ? `Your debt grows ${Math.round(INTEREST * 100)}% a day (+${fmt(tomorrow)} tomorrow). Debt is taken off your final score.` : 'You are debt free. Bort is very proud of you.'}</p>
     <h3>Repay</h3><div class="quick">
-      ${[500, 2000].filter(n => n < Math.min(s.debt, s.cash)).map(n => `<button class="chip" data-r="${n}">${fmt(n)}</button>`).join('')}
+      ${[5000, 20000, 100000].filter(n => n < Math.min(s.debt, s.cash)).map(n => `<button class="chip" data-r="${n}">${fmt(n)}</button>`).join('')}
       <button class="chip primary" data-r="all" ${s.debt && s.cash ? '' : 'disabled'}>Repay ${fmt(Math.min(s.debt, s.cash))}</button></div>
     <h3>Borrow</h3><div class="quick">
-      ${[500, 2000].filter(n => n <= lim).map(n => `<button class="chip" data-b="${n}">+${fmt(n)}</button>`).join('')}
+      ${[5000, 20000, 100000].filter(n => n <= lim).map(n => `<button class="chip" data-b="${n}">+${fmt(n)}</button>`).join('')}
       <button class="chip" data-b="max" ${lim ? '' : 'disabled'}>Max +${fmt(lim)}</button></div>
     <p class="fine">You can borrow up to ${cr(lim)} more right now.</p><p class="keys">R repays as much as you can</p>
     <button class="btn ghost" data-close data-autofocus>Done</button>`,
@@ -744,6 +771,22 @@ function showBank() {
   }
 }
 
+// ---------- Bulk Freighter ----------
+function showFreighter() {
+  const s = S!, cur = s.freighter ?? 0, bank = PORT[s.port].bank;
+  openModal(`<h2>🚛 Bulk Freighters</h2>
+    <p class="tag">Hire a tanker that trails your ship and carries <b>food and ice only</b> (🍬 🍈 🧊 🍜), so cheap goods can make big money in bulk. You pay its fee every morning, even while flying, and big convoys attract a few more pirates.${bank ? '' : ' Hire or swap at any port with a bank.'}</p>
+    <div class="offers">${FREIGHTERS.map((f, i) => i === 0 ? '' : `<div class="offer ${i === cur ? 'ready' : ''}"><div><b>${f.name}</b> · ${f.cap} bulk crates<small class="dim">${fmt(f.perDay)} credits a day</small></div>
+      ${i === cur ? '<span class="maxed">Hired</span>' : `<button class="btn ${bank ? 'primary' : ''} small" data-hire="${i}" ${bank ? '' : 'disabled'}>${cur ? 'Swap' : 'Hire'}</button>`}</div>`).join('')}</div>
+    ${cur ? `<button class="btn ghost" id="dismiss" ${bank && E.canDismiss(s) ? '' : 'disabled'}>Send the freighter home</button>${E.canDismiss(s) ? '' : '<p class="fine">Sell or store some food and ice first: it would not fit in your own hold.</p>'}` : ''}
+    <button class="btn ghost" data-close data-autofocus>Done</button>`);
+  document.querySelectorAll<HTMLElement>('[data-hire]').forEach(b => b.onclick = () => {
+    if (E.hireFreighter(s, +b.dataset.hire!)) { sfx('upgrade'); render(); showFreighter(); toast(`🚛 ${FREIGHTERS[s.freighter!].name} joins your convoy!`, 'good'); }
+    else { sfx('error'); toast('That freighter is too small for the food and ice you carry.', 'bad'); }
+  });
+  $('#dismiss')?.addEventListener('click', () => { if (E.hireFreighter(s, 0)) { sfx('click'); render(); showFreighter(); } else sfx('error'); });
+}
+
 // ---------- Storage ----------
 let storeStep = 0; // 0 = everything
 function showStorage() {
@@ -753,7 +796,7 @@ function showStorage() {
   const elseHtml = elsewhere.length ? `<h3>Your other storage</h3><ul class="else">${elsewhere.map(p => `<li><b>${p.name}</b>: ${GOODS.filter(g => s.warehouses[p.id]![g.id]).map(g => `${g.emoji}×${s.warehouses[p.id]![g.id]}`).join(' ')}</li>`).join('')}</ul>` : '';
   if (!w) {
     openModal(`<h2>📦 Storage at ${PORT[s.port].name}</h2>
-      <p class="tag">Rent a warehouse here to stash up to ${WAREHOUSE_SPACE} crates. Park cheap goods and come back when the price spikes. Anything stored is sold for you at the end of the run.</p>
+      <p class="tag">Rent a warehouse here to stash up to ${WAREHOUSE_SPACE} crates. Stock up when prices crash, sell when news makes them spike, or keep goods ready for contracts that deliver here (stored goods count). Anything stored is sold for you at the end of the run.</p>
       <button class="btn primary big" id="rent" ${s.cash >= WAREHOUSE_COST ? '' : 'disabled'} data-autofocus>Rent for ${cr(WAREHOUSE_COST)}</button>
       ${elseHtml}<button class="btn ghost" data-close>Close</button>`);
     $('#rent').onclick = () => { if (E.buyWarehouse(s)) { sfx('upgrade'); render(); showStorage(); } else sfx('error'); };
@@ -766,7 +809,7 @@ function showStorage() {
     <div class="store-rows">${GOODS.filter(g => s.cargo[g.id] || w[g.id]).map(g => `<div class="srow"><span>${g.emoji} ${g.name}</span>
       <span class="dim">ship ${s.cargo[g.id]} · stored ${w[g.id]}</span>
       <button class="chip" data-st="${g.id}" ${s.cargo[g.id] && used < WAREHOUSE_SPACE ? '' : 'disabled'}>Store ↓</button>
-      <button class="chip" data-tk="${g.id}" ${w[g.id] && E.holdFree(s) ? '' : 'disabled'}>Take ↑</button></div>`).join('') || '<p class="dim">Nothing in your hold or storage yet.</p>'}</div>
+      <button class="chip" data-tk="${g.id}" ${w[g.id] && E.holdFree(s, g.id) > 0 ? '' : 'disabled'}>Take ↑</button></div>`).join('') || '<p class="dim">Nothing in your hold or storage yet.</p>'}</div>
     ${elseHtml}<button class="btn ghost" data-close data-autofocus>Done</button>`);
   const amt = () => storeStep || 9999;
   document.querySelectorAll<HTMLElement>('[data-step]').forEach(b => b.onclick = () => { storeStep = +b.dataset.step!; sfx('click'); showStorage(); });
@@ -904,6 +947,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'l') showBank();
   else if (k === 'h') showStorage();
   else if (k === 'j') showJobs();
+  else if (k === 'f') showFreighter();
   else if (e.key === 'Escape') showMenu();
   else return;
 });
