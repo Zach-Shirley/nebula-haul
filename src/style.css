@@ -19,7 +19,8 @@
   -webkit-tap-highlight-color: transparent;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; min-height: 100%; overflow-x: hidden; }
+html, body { margin: 0; min-height: 100%; }
+html { overflow-x: clip; } /* 'hidden' on both made the sticky credits bar scroll away */
 body { min-height: 100dvh; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:disabled { cursor: not-allowed; }
@@ -118,7 +119,7 @@ h1, h2, h3 { margin: 0; }
 }
 .cols { display: grid; gap: 12px; }
 .side { display: flex; flex-direction: column; gap: 12px; }
-@media (min-width: 900px) { .cols { grid-template-columns: 360px 1fr; align-items: start; } .side { position: sticky; top: 76px; } }
+@media (min-width: 900px) { .cols { grid-template-columns: 360px 1fr; align-items: start; } }
 
 .port { display: flex; gap: 16px; padding: 16px; align-items: center; }
 .port h2 { font-size: 26px; font-weight: 800; letter-spacing: -.01em; }
@@ -254,7 +255,7 @@ input[type=range] { width: 100%; accent-color: var(--violet); height: 32px; }
 .cmp td { text-align: right; padding: 6px; border-top: 1px solid rgba(255,255,255,.05); white-space: nowrap; }
 .cmp tr.own td { background: rgba(77,225,255,.06); }
 .cmp td small { color: var(--cyan); }
-@media (max-width: 420px) { .cmp .gn { display: none; } .cmp { font-size: 13.5px; } }
+@media (max-width: 420px) { .cmp .gn { font-size: 12px; } .cmp td:first-child { white-space: normal; line-height: 1.15; } .cmp td { padding: 7px 4px; } .cmp th { font-size: 10px; letter-spacing: 0; padding: 4px; } .cmp { font-size: 13.5px; } }
 .dest .btn.big { margin: 4px 0 10px; }
 
 /* travel overlay */
@@ -525,3 +526,29 @@ button:focus-visible, a:focus-visible, input:focus-visible, [tabindex]:focus-vis
 .ship:has(.myship.convoy) { width: 150px; }
 @media (max-width: 480px) { .ship:has(.myship.long) { width: 80px; } .ship:has(.myship.convoy) { width: 120px; } }
 .offer .btn, .offer .chip { white-space: nowrap; flex: none; }
+
+/* ---------- Quality pass 2026-12-10 ---------- */
+.how.steps { list-style: none; padding: 0; gap: 10px; margin: 14px 0 18px; }
+.how.steps li { display: flex; gap: 12px; align-items: center; padding: 10px 14px; border-radius: 18px; background: rgba(255,255,255,.05); }
+.how.steps li > span { font-size: 26px; flex: none; }
+.more { margin-top: 12px; }
+.more summary { min-height: 44px; display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--dim); font-weight: 600; }
+.dest-tip { margin: 8px 0; padding: 10px 12px; border-radius: 14px; background: rgba(255,209,102,.1); border: 1px solid rgba(255,209,102,.3); font-size: 14.5px; }
+/* flying: clear the screen for the trip instead of drawing over the market */
+.game { transition: opacity .3s; }
+body:has(.travel.show:not(.fade)) .game { opacity: 0; pointer-events: none; }
+.ship { width: 96px; }
+.ship:has(.myship.long) { width: 120px; }
+.ship:has(.myship.convoy) { width: 170px; }
+@media (max-width: 480px) { .ship { width: 78px; } .ship:has(.myship.long) { width: 94px; } .ship:has(.myship.convoy) { width: 130px; } }
+/* phones: the market comes right after the port; goal, jobs and news follow */
+@media (max-width: 899px) {
+  .side { display: contents; }
+  .port, .jobs.has-ready { order: -1; }
+  .market { order: 0; }
+  .jobs { order: 1; } .goal { order: 2; } .news { order: 3; }
+}
+@media (max-width: 560px) {
+  .port-info .tags .static { display: none; }
+  .port h2 { margin: 0; }
+}

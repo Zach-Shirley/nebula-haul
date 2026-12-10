@@ -70,19 +70,19 @@ export const PORTS: Port[] = [
     id: 'glitter', name: 'Glitter Reef', blurb: 'A sparkly crystal reef with fancy shops. Rich folks here will pay a lot for fresh melons.',
     x: 16, y: 76, danger: 0.14, volatility: 0.08, shipyard: false, bank: true,
     colors: ['#ffd1ff', '#c04dff', '#2a0b4a'], ring: false,
-    mult: { gum: 1.6, melon: 1.85, ice: 1.0, noodle: 0.95, parts: 1.0, crystal: 0.5, maps: 1.2, cores: 1.1, relics: 1.42 },
+    mult: { gum: 1.6, melon: 1.85, ice: 1.0, noodle: 0.95, parts: 1.0, crystal: 0.5, maps: 1.2, cores: 1.1, relics: 1.2 },
   },
   {
     id: 'rust', name: 'Rustbucket Rift', blurb: 'A wobbly junkyard market at the edge of the map. Wild prices, cheap star maps, and lots of pirates.',
     x: 52, y: 94, danger: 0.3, volatility: 0.14, shipyard: false, bank: false,
     colors: ['#ffe0a3', '#b8763a', '#2e1a0c'], ring: true,
-    mult: { gum: 1.2, melon: 1.2, ice: 1.1, noodle: 1.35, parts: 1.4, crystal: 1.4, maps: 0.62, cores: 1.15, relics: 0.62 },
+    mult: { gum: 1.2, melon: 1.2, ice: 1.1, noodle: 1.35, parts: 1.4, crystal: 1.0, maps: 0.62, cores: 1.15, relics: 0.62 },
   },
   {
     id: 'halo', name: 'Halo Gardens', blurb: 'A floating sky-resort wrapped in a golden ring. Fancy tourists love crystals, and the ice mines underneath are cheap.',
     x: 50, y: 4, danger: 0.06, volatility: 0.06, shipyard: false, bank: true,
     colors: ['#fff6d6', '#f5b942', '#5a3a08'], ring: true,
-    mult: { gum: 1.4, melon: 1.0, ice: 0.55, noodle: 1.3, parts: 1.1, crystal: 1.75, maps: 1.15, cores: 1.2, relics: 1.38 },
+    mult: { gum: 1.4, melon: 1.0, ice: 0.55, noodle: 1.3, parts: 1.1, crystal: 1.75, maps: 1.15, cores: 1.2, relics: 1.45 },
   },
   {
     id: 'zap', name: 'Zapton Relay', blurb: 'A buzzing tech relay full of robot builders and map nerds. Cheap maps and gum, hungry for melons.',

@@ -346,7 +346,7 @@ describe('travel', () => {
       E.arrive(s);
       expect(s.port).toBe(to);
     }
-    expect([...seen].sort()).toEqual(['asteroids', 'crate', 'derelict', 'distress', 'pirates', 'storm', 'trader']);
+    expect([...seen].sort()).toEqual(['asteroids', 'crate', 'derelict', 'distress', 'pirates', 'storm', 'trader', 'whale']);
   });
 });
 
@@ -517,5 +517,45 @@ describe('engines', () => {
       }
       expect(shorter).toBeGreaterThan(5);
     }
+  });
+});
+
+describe('quality pass', () => {
+  it('pirates never take more than the share they promise', () => {
+    for (let n = 1; n <= 30; n++) for (const frac of [0.2, 0.3, 0.35]) {
+      const s = E.newGame('classic', n);
+      s.cargo.relics = n; s.cargo.maps = n % 4; s.cargo.gum = n % 7;
+      const before = E.totalCargo(s);
+      E.loseCargo(s, frac);
+      expect(before - E.totalCargo(s)).toBeLessThanOrEqual(before * frac + 1e-6);
+    }
+  });
+
+  it('paying pirates with one or two crates costs credits instead of a crate', () => {
+    const s = E.newGame('classic', 2);
+    s.cargo.relics = 1; s.cash = 50000;
+    s.travel = { from: 'nova', to: 'rust', days: 2 };
+    s.encounter = { kind: 'pirates', strength: 2 };
+    E.resolveEncounter(s, 'pay');
+    expect(s.cargo.relics).toBe(1);
+    expect(s.cash).toBe(44000);
+  });
+
+  it('one tap borrows the most you can ever borrow', () => {
+    const s = E.newGame('classic', 1);
+    E.borrow(s, E.borrowLimit(s));
+    expect(E.borrowLimit(s)).toBeLessThanOrEqual(1000);
+  });
+
+  it('space whale: following costs a day and pays, and is blocked on the last day', () => {
+    const s = E.newGame('classic', 5), day = s.day, cash = s.cash;
+    s.travel = { from: 'nova', to: 'rust', days: 2 };
+    s.encounter = { kind: 'whale', reward: 4000 };
+    E.resolveEncounter(s, 'follow');
+    expect(s.cash).toBe(cash + 4000);
+    expect(s.day).toBe(day + 1);
+    s.day = s.maxDays; s.encounter = { kind: 'whale', reward: 4000 };
+    expect(E.encounterChoices(s).find(c => c.id === 'follow')!.disabled).toBe(true);
+    expect(E.resolveEncounter(s, 'wave').good).toBe(true);
   });
 });

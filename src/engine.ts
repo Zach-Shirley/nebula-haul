@@ -37,6 +37,7 @@ export type Encounter =
   | { kind: 'trader'; good: GoodId; qty: number; price: number }
   | { kind: 'derelict'; good: GoodId; qty: number; cash: number }
   | { kind: 'distress'; reward: number }
+  | { kind: 'whale'; reward: number }
   | { kind: 'asteroids'; ore: number };
 
 export interface State {
@@ -422,6 +423,12 @@ export function depart(s: State, to: PortId): Encounter | null {
   return s.encounter;
 }
 
+/** A cash reward that keeps up with you: it grows with the day and with what you are worth. */
+function purse(s: State, lo: number, hi: number): number {
+  return Math.round(randInt(s, lo, hi) * MONEY * Math.max(1 + s.day / 12, score(s).total / 100000) / 100) * 100;
+}
+const num = (n: number) => Math.round(n).toLocaleString('en-US');
+
 function rollEncounter(s: State, to: PortId): Encounter | null {
   const from = s.travel!.from;
   if (rand(s) >= tripRisk(s, to, from)) return null;
@@ -429,17 +436,18 @@ function rollEncounter(s: State, to: PortId): Encounter | null {
   // Early grace: pirates are rarer in the first days, while the ship has no upgrades.
   const early = s.day <= 6 ? 0.5 : 1;
   const wPirate = (1.1 + danger * 8 + (s.freighter ?? 0) * 0.35) * ((s.decoys ?? 0) ? 0.35 : 1) * early, wStorm = 1.4, wCrate = 1, wTrader = 0.9;
-  const wDerelict = 0.9, wDistress = 0.6, wRocks = 0.9;
-  let r = rand(s) * (wPirate + wStorm + wCrate + wTrader + wDerelict + wDistress + wRocks);
+  const wDerelict = 0.9, wDistress = 0.6, wRocks = 0.9, wWhale = 0.4;
+  let r = rand(s) * (wPirate + wStorm + wCrate + wTrader + wDerelict + wDistress + wRocks + wWhale);
   const loaded = totalCargo(s) > 0 || s.cash > 200 * MONEY;
   if ((r -= wPirate) < 0) return loaded ? { kind: 'pirates', strength: Math.min(s.day <= 6 ? 2 : 4, 1 + Math.floor(rand(s) * 2 + danger * 6 + s.day / 25)) } : null;
   if ((r -= wStorm) < 0) return totalCargo(s) > 0 ? { kind: 'storm' } : null;
   if ((r -= wDerelict) < 0) {
     const g = pick(s, GOODS.slice(2, 7)).id;
-    return { kind: 'derelict', good: g, qty: Math.max(2, Math.round(randInt(s, 6, 14) * 900 / Math.max(900, GOOD[g].base))), cash: Math.round(randInt(s, 200, 600) * MONEY * (1 + s.day / 15)) };
+    return { kind: 'derelict', good: g, qty: Math.max(2, Math.round(randInt(s, 6, 14) * 900 / Math.max(900, GOOD[g].base))), cash: purse(s, 200, 600) };
   }
-  if ((r -= wDistress) < 0) return daysLeft(s) >= 1 ? { kind: 'distress', reward: Math.round(randInt(s, 350, 800) * MONEY * (1 + s.day / 12)) } : null;
-  if ((r -= wRocks) < 0) return { kind: 'asteroids', ore: Math.round(randInt(s, 200, 500) * MONEY * (1 + s.day / 15)) };
+  if ((r -= wDistress) < 0) return daysLeft(s) >= 1 ? { kind: 'distress', reward: purse(s, 350, 800) } : null;
+  if ((r -= wWhale) < 0) return daysLeft(s) >= 1 ? { kind: 'whale', reward: purse(s, 300, 900) } : null;
+  if ((r -= wRocks) < 0) return { kind: 'asteroids', ore: purse(s, 200, 500) };
   if ((r -= wCrate) < 0) {
     const g = pick(s, GOODS.slice(0, 6)).id;
     const qty = Math.min(holdFree(s, g), randInt(s, 3, 10) * (g === 'crystal' ? 1 : g === 'parts' ? 2 : 4));
@@ -461,9 +469,9 @@ export function encounterChoices(s: State): Choice[] {
       const flee = fleeOdds(s, e.strength), fight = fightOdds(s, e.strength);
       const hasCargo = totalCargo(s) > 0;
       return [
-        { id: 'pay', label: 'Pay them off', detail: hasCargo ? 'Hand over a fifth of your cargo. Safe.' : `Hand over ${payCash(s)} credits. Safe.` },
-        { id: 'flee', label: 'Hit the boosters', detail: 'Escape cleanly, or lose almost half your cargo. Engines help.', odds: flee },
-        { id: 'fight', label: 'Fight back', detail: 'Win loot, or lose half your cargo and pay for repairs. Shields help.', odds: fight },
+        { id: 'pay', label: 'Pay them off', detail: hasCargo ? 'Hand over a fifth of your cargo. Safe.' : `Hand over ${num(payCash(s))} credits. Safe.` },
+        { id: 'flee', label: 'Hit the boosters', detail: 'Escape cleanly, or lose about a third of your cargo. Engines help.', odds: flee },
+        { id: 'fight', label: 'Fight back', detail: 'Win loot, or lose about a third of your cargo and pay for repairs. Shields help.', odds: fight },
       ];
     }
     case 'storm': {
@@ -474,11 +482,11 @@ export function encounterChoices(s: State): Choice[] {
       ];
     }
     case 'crate':
-      return [{ id: 'grab', label: 'Grab it!', detail: e.qty > 0 ? `${e.qty} ${GOOD[e.good].name} + ${e.cash} credits` : `${e.cash} credits (no room for the cargo)` }];
+      return [{ id: 'grab', label: 'Grab it!', detail: e.qty > 0 ? `${e.qty} ${GOOD[e.good].name} + ${num(e.cash)} credits` : `${num(e.cash)} credits (no room for the cargo)` }];
     case 'trader': {
       const n = Math.min(e.qty, holdFree(s, e.good), Math.floor(s.cash / e.price));
       return [
-        { id: 'deal', label: n > 0 ? `Buy ${n} for ${n * e.price}` : 'Buy', detail: n > 0 ? `${e.price} each (normally about ${GOOD[e.good].base}).${n < e.qty ? ` That's all you can ${holdFree(s, e.good) < e.qty ? 'fit' : 'afford'}.` : ''}` : holdFree(s, e.good) <= 0 ? 'Your hold is full, so there is no room for it.' : `Not enough credits (${e.price} each).`, disabled: n <= 0 },
+        { id: 'deal', label: n > 0 ? `Buy ${n} for ${num(n * e.price)}` : 'Buy', detail: n > 0 ? `${num(e.price)} each (normally about ${num(GOOD[e.good].base)}).${n < e.qty ? ` That's all you can ${holdFree(s, e.good) < e.qty ? 'fit' : 'afford'}.` : ''}` : holdFree(s, e.good) <= 0 ? 'Your hold is full, so there is no room for it.' : `Not enough credits (${num(e.price)} each).`, disabled: n <= 0 },
         { id: 'pass', label: 'No thanks', detail: 'Keep flying.' },
       ];
     }
@@ -490,13 +498,18 @@ export function encounterChoices(s: State): Choice[] {
       ];
     case 'distress':
       return [
-        { id: 'help', label: 'Tow them to safety', detail: `Costs 1 extra day. They promise a ${e.reward} credit reward.`, disabled: daysLeft(s) < 1 },
+        { id: 'help', label: 'Tow them to safety', detail: `Costs 1 extra day. They promise a ${num(e.reward)} credit reward.`, disabled: daysLeft(s) < 1 },
         { id: 'ignore', label: 'Fly on', detail: 'Someone else will help… probably.' },
+      ];
+    case 'whale':
+      return [
+        { id: 'follow', label: 'Follow the whale', detail: `Costs 1 extra day. It leads you to stardust worth ${num(e.reward)} credits.`, disabled: daysLeft(s) < 1 },
+        { id: 'wave', label: 'Wave and fly on', detail: 'Watch it glide away. Nothing lost.' },
       ];
     case 'asteroids': {
       const lossPct = Math.round(rockLoss(s) * 100);
       return [
-        { id: 'thread', label: 'Thread the needle', detail: `Grab glowing ore worth about ${e.ore} credits. If you clip a rock, lose ${lossPct}% of your cargo. Engines help.`, odds: rockOdds(s) },
+        { id: 'thread', label: 'Thread the needle', detail: `Grab glowing ore worth about ${num(e.ore)} credits. If you clip a rock, lose ${lossPct}% of your cargo. Engines help.`, odds: rockOdds(s) },
         { id: 'around', label: 'Fly around', detail: 'Safe, but it costs 1 extra day.', disabled: daysLeft(s) < 1 },
       ];
     }
@@ -512,11 +525,18 @@ export const stormLoss = (s: State) => Math.max(0.03, 0.28 - 0.08 * s.shields);
 const payCash = (s: State) => Math.max(50 * MONEY, Math.round(s.cash * 0.12));
 function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b, v)); }
 
-function loseCargo(s: State, frac: number): string[] {
+/** Lose a share of the whole cargo. Part-crates carry over from good to good (cheapest first), so a small,
+ *  expensive load is not rounded up into losing far more than the share. */
+export function loseCargo(s: State, frac: number): string[] {
   const lost: string[] = [];
+  let carry = 0;
   for (const g of GOOD_IDS) {
-    const n = Math.ceil(s.cargo[g] * frac - 1e-9);
-    if (n > 0 && s.cargo[g] > 0) { s.cargo[g] -= n; lost.push(`${n} ${GOOD[g].name}`); if (!s.cargo[g]) s.paid[g] = 0; }
+    carry += s.cargo[g] * frac;
+    const n = Math.min(s.cargo[g], Math.floor(carry + 1e-9));
+    if (n <= 0) continue;
+    carry -= n;
+    s.cargo[g] -= n; lost.push(`${n} ${GOOD[g].name}`);
+    if (!s.cargo[g]) s.paid[g] = 0;
   }
   return lost;
 }
@@ -539,30 +559,31 @@ export function resolveEncounter(s: State, choice: string): Outcome {
       if (choice === 'pay') {
         if (totalCargo(s) > 0) {
           const lost = loseCargo(s, 0.2);
+          if (!lost.length) { const p = Math.min(s.cash, payCash(s)); s.cash -= p; lost.push(`${num(p)} credits`); }
           out = { good: false, title: 'Paid off', text: `The pirates grab ${lost.join(', ')} and wave goodbye.` };
         } else {
           const p = Math.min(s.cash, payCash(s));
           s.cash -= p;
-          out = { good: false, title: 'Paid off', text: `You hand over ${p} credits. The pirates zoom away.` };
+          out = { good: false, title: 'Paid off', text: `You hand over ${num(p)} credits. The pirates zoom away.` };
         }
       } else if (choice === 'flee') {
         if (rand(s) < fleeOdds(s, e.strength)) out = { good: true, title: 'Got away!', text: 'Your boosters roar and the pirates eat your space dust.' };
         else {
           const lost = loseCargo(s, 0.3);
-          if (!lost.length) { const p = Math.min(s.cash, payCash(s)); s.cash -= p; lost.push(`${p} credits`); }
+          if (!lost.length) { const p = Math.min(s.cash, payCash(s)); s.cash -= p; lost.push(`${num(p)} credits`); }
           out = { good: false, title: 'Caught!', text: `They catch up and take ${lost.join(', ')}.` };
         }
       } else {
         if (rand(s) < fightOdds(s, e.strength)) {
-          const loot = Math.round(randInt(s, 150, 420) * MONEY * (1 + s.day / 12) * (0.8 + e.strength * 0.25));
+          const loot = Math.round(purse(s, 150, 420) * (0.8 + e.strength * 0.25));
           s.cash += loot;
           s.stats.piratesBeaten++;
-          out = { good: true, title: 'Victory!', text: `The pirates flee and drop ${loot} credits of loot.` };
+          out = { good: true, title: 'Victory!', text: `The pirates flee and drop ${num(loot)} credits of loot.` };
         } else {
           const lost = loseCargo(s, 0.35);
           const fee = Math.min(s.cash, Math.round(s.cash * 0.08));
           s.cash -= fee;
-          out = { good: false, title: 'Defeated', text: `They take ${lost.length ? lost.join(', ') : 'nothing'}, and repairs cost ${fee} credits.` };
+          out = { good: false, title: 'Defeated', text: `They take ${lost.length ? lost.join(', ') : 'nothing'}, and repairs cost ${num(fee)} credits.` };
         }
       }
       break;
@@ -589,7 +610,7 @@ export function resolveEncounter(s: State, choice: string): Outcome {
       const n = Math.min(e.qty, holdFree(s, e.good));
       addCargo(s, e.good, n, 0);
       s.cash += e.cash;
-      out = { good: true, title: 'Lucky find!', text: n > 0 ? `You pull in ${n} ${GOOD[e.good].name} and ${e.cash} credits.` : `You grab ${e.cash} credits.` };
+      out = { good: true, title: 'Lucky find!', text: n > 0 ? `You pull in ${n} ${GOOD[e.good].name} and ${num(e.cash)} credits.` : `You grab ${num(e.cash)} credits.` };
       break;
     }
     case 'trader': {
@@ -597,7 +618,7 @@ export function resolveEncounter(s: State, choice: string): Outcome {
         const n = Math.min(e.qty, holdFree(s, e.good), Math.floor(s.cash / e.price));
         s.cash -= n * e.price;
         addCargo(s, e.good, n, e.price);
-        out = { good: true, title: 'Deal!', text: `You load ${n} ${GOOD[e.good].name} for ${n * e.price} credits.` };
+        out = { good: true, title: 'Deal!', text: `You load ${n} ${GOOD[e.good].name} for ${num(n * e.price)} credits.` };
       } else out = { good: true, title: 'No deal', text: 'The trader shrugs and drifts off.' };
       break;
     }
@@ -608,16 +629,16 @@ export function resolveEncounter(s: State, choice: string): Outcome {
           addCargo(s, e.good, n, 0);
           s.cash += e.cash;
           s.stats.salvaged = (s.stats.salvaged ?? 0) + 1;
-          out = { good: true, title: 'Treasure!', text: `The old ship is full of loot: ${n ? `${n} ${GOOD[e.good].name} and ` : ''}${e.cash} credits.` };
+          out = { good: true, title: 'Treasure!', text: `The old ship is full of loot: ${n ? `${n} ${GOOD[e.good].name} and ` : ''}${num(e.cash)} credits.` };
         } else {
           const fee = Math.min(s.cash, Math.round(120 * MONEY + s.cash * 0.08));
           s.cash -= fee;
-          out = { good: false, title: 'Space slugs!', text: `A nest of slimy space slugs chews through your wiring. Repairs cost ${fee} credits.` };
+          out = { good: false, title: 'Space slugs!', text: `A nest of slimy space slugs chews through your wiring. Repairs cost ${num(fee)} credits.` };
         }
       } else if (choice === 'salvage') {
         const c = Math.round(e.cash * 0.3);
         s.cash += c;
-        out = { good: true, title: 'Scrap collected', text: `You pull off some shiny panels and sell them for ${c} credits.` };
+        out = { good: true, title: 'Scrap collected', text: `You pull off some shiny panels and sell them for ${num(c)} credits.` };
       } else out = { good: true, title: 'Spooky', text: 'You leave the derelict drifting in the dark.' };
       break;
     }
@@ -627,18 +648,27 @@ export function resolveEncounter(s: State, choice: string): Outcome {
         if (s.travel) s.travel.days++;
         s.cash += e.reward;
         s.stats.helped = (s.stats.helped ?? 0) + 1;
-        out = { good: true, title: 'Hero of the lanes!', text: `You tow the stranded space taxi home. The grateful passengers pay you ${e.reward} credits.` };
+        out = { good: true, title: 'Hero of the lanes!', text: `You tow the stranded space taxi home. The grateful passengers pay you ${num(e.reward)} credits.` };
       } else out = { good: true, title: 'Flying on', text: 'You hope somebody else picks them up.' };
+      break;
+    }
+    case 'whale': {
+      if (choice === 'follow') {
+        advanceDay(s);
+        if (s.travel) s.travel.days++;
+        s.cash += e.reward;
+        out = { good: true, title: 'Whale song!', text: `The space whale sings you to a shimmering nebula. You scoop up stardust worth ${num(e.reward)} credits.` };
+      } else out = { good: true, title: 'Bye, whale!', text: 'The big friendly whale blows a bubble and drifts off.' };
       break;
     }
     case 'asteroids': {
       if (choice === 'thread') {
         if (rand(s) < rockOdds(s)) {
           s.cash += e.ore;
-          out = { good: true, title: 'Nailed it!', text: `You zip between the rocks and scoop up ore worth ${e.ore} credits.` };
+          out = { good: true, title: 'Nailed it!', text: `You zip between the rocks and scoop up ore worth ${num(e.ore)} credits.` };
         } else {
           const lost = loseCargo(s, rockLoss(s));
-          out = { good: false, title: 'Bonk!', text: lost.length ? `A rock clips your hold and ${lost.join(', ')} spill into space.` : 'You clip a rock, but your empty hold had nothing to lose.' };
+          out = { good: false, title: 'Bonk!', text: lost.length ? `A rock clips your hold and ${lost.join(', ')} spill into space.` : 'You clip a rock, but no crates fall out. Lucky!' };
         }
       } else {
         advanceDay(s);
@@ -673,7 +703,7 @@ export function wait(s: State): boolean {
 // ---------- Delivery contracts ----------
 export const MAX_CONTRACTS = 4;
 
-/** Each port posts two fresh jobs a day. Generated on arrival and after waiting, from the run's seeded RNG. */
+/** Each port posts up to three fresh jobs a day. Generated on arrival and after waiting, from the run's seeded RNG. */
 export function ensureOffers(s: State) {
   s.offers ??= {};
   const cur = s.offers[s.port];
@@ -828,7 +858,8 @@ export function cargoValue(s: State) {
   return GOOD_IDS.reduce((a, g) => a + quoteSell(s, g, s.cargo[g]), 0);
 }
 export function borrowLimit(s: State) {
-  const room = 25000 + Math.floor((s.cash + cargoValue(s)) * 0.5) - s.debt;
+  // Borrowed cash counts as half security too, so the most you can end up taking is twice the gap.
+  const room = 2 * (25000 + (s.cash + cargoValue(s)) * 0.5 - s.debt);
   return Math.max(0, Math.floor(room / 1000) * 1000);
 }
 export function borrow(s: State, amt: number): boolean {

@@ -1,6 +1,6 @@
 # Space Cargo Trader
 
-**Status: Finished (v1.6, December 2026).** Playable on desktop and phones, installable, plays offline.
+**Status: Finished (v1.6.1, December 2026).** Playable on desktop and phones, installable, plays offline.
 
 A space trading game. You fly a little cargo ship between eight ports, buying goods where they are cheap and selling them where they are wanted. Prices move with supply and demand, galaxy news and your own trading. Pirates and ion storms lurk on the space lanes, your starting loan grows every day, and the run ends after a set number of days. Finish with as many credits as you can.
 
@@ -14,7 +14,7 @@ You trade whole freight crates, from 120-credit crates of Meteor Gum up to 45,00
 
 1. Pick a run: **Quick Haul** (15 days), **Classic** (30), **Marathon** (50) or the **Daily Run** (20 days in a galaxy that's the same for everyone that day: same prices, news and encounter rolls).
 2. Look at the market. **Buy** something cheap.
-3. Press **Travel**. The star map shows what every port pays today and your profit per crate; the best one has a ⭐. Launch.
+3. Press **Travel**. The star map shows what every port pays today and your profit per crate; the best load you can afford and fit has a ⭐. Launch.
 4. Survive the trip (pay off pirates, run, or fight), then **Sell** for a profit.
 5. Grow: a bigger hold lets you carry pricier goods, a hired Bulk Freighter hauls hundreds of food and ice crates, and contracts get bigger as you get richer. Pay off your loan and repeat until the days run out.
 
@@ -24,7 +24,7 @@ You trade whole freight crates, from 120-credit crates of Meteor Gum up to 45,00
 - **Prices are set once a day.** Every port posts today's prices, and they hold still all day unless you buy or sell a big pile (then they move a few percent and settle back over a few days). Overnight they drift a little, more at Rustbucket Rift. Shops always buy back for less than they sell, so profit comes from selling somewhere else.
 - **Nine goods in three tiers.** Food and ice (Meteor Gum, Moon Melons, Comet Ice, Space Noodles) are cheap with big percentage swings between ports; Robot Parts, Glow Crystals and Star Maps sit in the middle; Fusion Cores and Alien Relics cost a fortune and earn the most per crate.
 - **News.** Every item says what it means for you. Shortages, gluts and galaxy-wide crazes change prices for a few days; a market can be **sold out** (you can't buy there, but it pays extra) or have **no buyers** (you can't sell there). Pirate raids make a port's lanes dangerous; Space Patrol makes them safe. Rumors announce events a day or two ahead.
-- **Travel** takes 1 to 4 days. Something may happen on the way: pirates, an ion storm, an asteroid field full of glowing ore, a derelict ship to board (or not), a distress call, a floating crate or a wandering trader with a bargain. Dangerous ports make pirates more likely (paying them off costs a fifth of your cargo); for the first six days they are rarer and weaker, so new captains get a fair start.
+- **Travel** takes 1 to 4 days. Something may happen on the way: pirates, an ion storm, an asteroid field full of glowing ore, a derelict ship to board (or not), a distress call, a space whale, a floating crate or a wandering trader with a bargain. Dangerous ports make pirates more likely (paying them off costs a fifth of your cargo); for the first six days they are rarer and weaker, so new captains get a fair start.
 - **Upgrade tree** at Nova Dock, Cinder Forge, Frostbite Ring and Zapton Relay, in four branches:
   - Cargo: hold from 20 up to 120 crates.
   - Propulsion: engines shorten trips in whole days (Engines I: 3-day trips take 2; Engines II: 2-day trips take 1 and 4-day trips take 2; Engines III: about half), then an **Afterburner** after Engines II for better escapes and asteroid runs.
@@ -63,11 +63,12 @@ Vite and TypeScript with no runtime dependencies apart from the bundled Outfit f
 
 ## Verification
 
-- `npm test` (36 tests): freighters carry food and ice only and charge daily, sold-out and no-buyer markets block trades, contracts fill from warehouses and grow with your worth, a bulk melon run pays, every engine tier shortens trips in whole days; a first-time player who borrows the max and always flies the map's ⭐ trade profits on most trips and usually earns a star; a normal order barely moves a price and other ports' prices hold still within a day; prices rise when you buy and fall when you sell, buying and selling straight back always loses money, quotes match real costs, the hold and cash limits, pressure fading, prices staying sane over 50 days, events, interest, the borrowing cap, shipyard and bank rules, warehouses, scoring, travel and the day limit, every encounter choice across 400 seeded trips, a greedy bot that makes money on every seed, raids and patrols, the scanner and decoys, rescue, and loading older saves, the upgrade tree locks, the Trade Computer, and history and badges.
+- `npm test` (40 tests): pirates never take more than the share they promise, freighters carry food and ice only and charge daily, sold-out and no-buyer markets block trades, contracts fill from warehouses and grow with your worth, a bulk melon run pays, every engine tier shortens trips in whole days; a first-time player who borrows the max and always flies the map's ⭐ trade profits on most trips and usually earns a star; a normal order barely moves a price and other ports' prices hold still within a day; prices rise when you buy and fall when you sell, buying and selling straight back always loses money, quotes match real costs, the hold and cash limits, pressure fading, prices staying sane over 50 days, events, interest, the borrowing cap, shipyard and bank rules, warehouses, scoring, travel and the day limit, every encounter choice across 400 seeded trips, a greedy bot that makes money on every seed, raids and patrols, the scanner and decoys, rescue, and loading older saves, the upgrade tree locks, the Trade Computer, and history and badges.
 - Headless Chromium (Playwright, `scripts/smoke.mjs`): title, new run, buy, map, travel, encounters, sell, bank, storage and the end screen at 1280×800 and at 375×740 with touch. No console errors and no sideways scroll at 375px.
 - A separate AI agent (Sonnet) play-tested a full Quick run on desktop and a Classic run on a 375px phone. Its fixes: resuming a run saved mid-trip, a rescue for broke players, no negative high scores, a pirate tip, map layout, 44px tap targets and a softer best trade loop.
 - v1.5 rebalance after founder play-testing: prices fixed per day with gentle trade impact, public prices for every port, milder news swings, fewer and cheaper pirate fights, 2% interest, clearer labels.
 - v1.6 (after a second founder play-test): freight-scale prices with two top-tier goods, Bulk Freighters, scaled contracts, sold-out and no-buyer markets, news effect lines, whole-day engine tiers, a ship that shows its upgrades, and smoother planet spin. Saves and high scores from earlier versions are reset because the money scale changed.
+- v1.6.1 quality pass: the credits bar stays on screen, phones show the market first, a four-step how-to, a clear travel screen, fair pirate losses, rewards that keep up with your worth, and no more two-port Glitter Reef and Rustbucket Rift loop. Full runs played through the real interface in headless Chromium at 375×812 (touch) and 1280×800.
 - Not tested: real phones and how the music sounds on phone speakers.
 
 All rights reserved; source is public to read.

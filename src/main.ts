@@ -174,23 +174,27 @@ function startRun(mode: ModeId) {
 function showHow() {
   openModal(`
     <h2>How to play</h2>
-    <ul class="how">
-      <li><b>Buy low, sell high.</b> Every port makes some goods cheap and pays a lot for others. Open the <b>Star Map</b>: it shows what every port pays today, and the green numbers are your profit per crate. Easy first trip: Moon Melons from Mossmoon to Glitter Reef.</li>
+    <ol class="how steps">
+      <li><span>🚀</span><div><b>Tap Travel.</b> The map shows what each port pays. The ⭐ is the best good to carry there.</div></li>
+      <li><span>📦</span><div><b>Buy that good</b> in the market, as much as you can.</div></li>
+      <li><span>💰</span><div><b>Fly there and sell it.</b> Then do it again, with more money.</div></li>
+      <li><span>🛠️</span><div><b>Upgrade your ship.</b> A bigger hold means bigger profits. Watch out for pirates!</div></li>
+    </ol>
+    <button class="btn primary big" data-close data-autofocus>Let's go!</button>
+    <details class="more"><summary>More tips</summary><ul class="how">
       <li><b>A shop always buys back for less than it sells.</b> Selling where you bought loses a little. Profit comes from selling at a port that wants your goods.</li>
       <li><b>You trade whole freight crates.</b> Cheap food crates suit a small budget; Fusion Cores and Alien Relics cost a fortune but make the biggest profits per crate. A bigger hold is the key upgrade.</li>
       <li><b>Hire a 🚛 Bulk Freighter</b> at any bank to haul hundreds of food and ice crates on top of your hold. Great for melon runs; it costs a fee each day.</li>
       <li><b>Watch the news.</b> Each item says what it means for you: price jumps, markets that are <b>sold out</b> (you can't buy there, but they pay extra) or have <b>no buyers</b> (you can't sell there). Rumors tell you what's coming in a day or two.</li>
       <li><b>Wait a day</b> when it helps: let a rumored price spike arrive, let a pirate raid pass, or let a price you pushed by trading a huge pile settle back.</li>
       <li><b>Prices are set once a day.</b> They only move during a day when you buy or sell a big pile, and then only a little.</li>
-      <li><b>Flying takes days.</b> Pirates and storms can strike on the way. Upgrade your <b>cargo hold</b>, <b>engines</b>, <b>shields</b>, a <b>Trade Scanner</b> and <b>Decoy Balloons</b> at a shipyard. Watch for pirate raids and patrols in the news.</li>
       <li><b>Your loan grows ${Math.round(INTEREST * 100)}% every day.</b> Borrowing to fill a bigger hold is a fine plan; pay it back before the run ends.</li>
       <li><b>Take contracts.</b> Ports post delivery jobs that grow as you get richer: bring the goods before the deadline for a big bonus. You can carry 4 at once, and goods in your warehouse at the destination count.</li>
       <li><b>Earn stars.</b> Each run length has three goals. Hit them for ★★★.</li>
       <li><b>Score</b> = your credits + cargo and stored goods (sold for you at the end) − debt.</li>
-    </ul>
+    </ul></details>
     <p class="keys">Keys: ↑↓ pick a good · B buy · S sell · T travel · W wait · Y shipyard · L bank · H storage · J jobs · F freighter · Esc menu</p>
-    <button class="btn primary" data-close data-autofocus>Let's go!</button>
-    <p class="dim" style="text-align:center;margin-top:8px">Press Enter or Esc to start.</p>`,
+    <p class="keys">Press Enter or Esc to start.</p>`,
   { keys: e => { if (e.key === 'Enter') { closeModal(); return true; } } });
 }
 
@@ -250,7 +254,7 @@ function render() {
       <small class="eyebrow">Docked at</small>
       <h2>${p.name}</h2>
       <p>${p.blurb}</p>
-      <div class="tags">${tags.map(t => `<span>${t}</span>`).join('')}${p.bank || s.freighter ? `<button class="chip" id="hire-f">🚛 ${s.freighter ? `${FREIGHTERS[s.freighter].name} · ${fmt(FREIGHTERS[s.freighter].perDay)}/day` : 'Hire a freighter'}</button>` : ''}</div>
+      <div class="tags">${tags.map(t => `<span class="static">${t}</span>`).join('')}${p.bank || s.freighter ? `<button class="chip" id="hire-f">🚛 ${s.freighter ? `${FREIGHTERS[s.freighter].name} · ${fmt(FREIGHTERS[s.freighter].perDay)}/day` : 'Hire a freighter'}</button>` : ''}</div>
     </div>`;
   $('#hire-f')?.addEventListener('click', () => { sfx('click'); showFreighter(); });
 
@@ -362,7 +366,7 @@ function showTrade(mode: 'buy' | 'sell', g: GoodId) {
     const total = mode === 'buy' ? E.quoteBuy(s, g, qty) : E.quoteSell(s, g, qty);
     const profit = mode === 'sell' && s.paid[g] ? total - Math.round(s.paid[g] * qty) : null;
     $('#sum').innerHTML = (mode === 'buy'
-      ? `<div><span>Total cost</span><b>${cr(total)}</b></div><div><span>Credits after</span><b>${cr(s.cash - total)}</b></div><div><span>Space left after</span><b>${E.holdFree(s, g) - qty} crates</b></div>`
+      ? `<div><span>Total cost</span><b>${cr(total)}</b></div><div><span>Credits after</span><b>${cr(s.cash - total)}</b></div><div><span>Space left after</span><b>${E.holdFree(s, g) - qty} crate${E.holdFree(s, g) - qty === 1 ? '' : 's'}</b></div>`
       : `<div><span>You get</span><b>${cr(total)}</b></div>${profit !== null ? `<div><span>Profit</span><b class="${profit >= 0 ? 'pos' : 'neg'}">${profit >= 0 ? '+' : '−'}${fmt(Math.abs(profit))}</b></div>` : ''}<div><span>Credits after</span><b>${cr(s.cash + total)}</b></div>`) + (qty > 1 ? `<p class="dim avg-note">Big orders move the price: about ${fmt(Math.round(total / qty))} each on average.</p>` : '');
     const go = $<HTMLButtonElement>('#go');
     go.textContent = qty ? `${mode === 'buy' ? 'Buy' : 'Sell'} ${qty}` : 'Pick an amount';
@@ -407,7 +411,7 @@ function showMap(initial?: PortId) {
       <defs>${PORTS.map(p => `<radialGradient id="pg-${p.id}" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="${p.colors[0]}"/><stop offset=".55" stop-color="${p.colors[1]}"/><stop offset="1" stop-color="${p.colors[2]}"/></radialGradient>`).join('')}</defs>
       ${others.map(p => {
         const ok = E.canTravel(s, p.id), d = E.travelDays(s, p.id);
-        const mx = here.x + (p.x - here.x) * 0.6, my = here.y + (p.y - here.y) * 0.6; // nearer the destination, clear of your own port's label
+        const mx = here.x + (p.x - here.x) * 0.54, my = here.y + (p.y - here.y) * 0.54; // nearer the destination, clear of your own port's label
         return `<line x1="${here.x}" y1="${here.y}" x2="${p.x}" y2="${p.y}" class="route ${target === p.id ? 'on' : ''} ${ok ? '' : 'off'}"/>
           <g class="dlabel ${target === p.id ? 'on' : ''}"><rect x="${mx - 5}" y="${my - 3.4}" width="10" height="6.8" rx="3.4"/><text x="${mx}" y="${my + 1.6}">${d}d</text></g>`;
       }).join('')}
@@ -425,23 +429,34 @@ function showMap(initial?: PortId) {
       const t = PORT[target], d = E.travelDays(s, target), ok = E.canTravel(s, target), seen = E.knownPrices(s, target), live = !!E.level(s, 'scanner');
       const risk = E.dangerLabel(s, target);
       const evs = E.news(s).filter(n => n.event.port === target || n.event.port === null);
+      // In words, right above Launch: what your cargo would earn there, or the best good to load first.
+      const carried = GOODS.filter(g => s.cargo[g.id]), sellable = carried.filter(g => E.canSellHere(s, g.id, target!));
+      const cargoGain = sellable.reduce((a, g) => a + (seen.sell[g.id] - s.paid[g.id]) * s.cargo[g.id], 0);
+      // The ⭐: the best whole load, counting what you can afford and fit (one pricey crate can earn less than a hold of cheap ones).
+      const loads = GOODS.map(g => ({ g, each: seen.sell[g.id] - E.buyPrice(s, g.id), n: E.canSellHere(s, g.id, target!) ? E.maxBuy(s, g.id) : 0 }))
+        .filter(l => l.each > 0 && l.n > 0).sort((a, b) => b.each * b.n - a.each * a.n);
+      const star = carried.length ? undefined : loads[0];
+      const tipLine = carried.length
+        ? sellable.length ? `Your cargo ${cargoGain >= 0 ? 'earns' : 'loses'} about <b class="${cargoGain >= 0 ? 'pos' : 'neg'}">${cargoGain >= 0 ? '+' : '−'}${fmt(Math.abs(cargoGain))}</b> there` : `<b class="neg">Nobody there is buying your cargo today</b>`
+        : star ? `⭐ Load up on <b>${star.g.emoji} ${star.g.name}</b> first: <b class="pos">+${fmt(star.each)}</b> a crate, and you can take ${star.n}` : 'Nothing you can afford here earns a profit there today';
       panel = `
         <div class="dest-head">${planet(target, 52)}<div><h3>${t.name}</h3>
           <p class="dim">${d} day${d > 1 ? 's' : ''} · arrive day ${s.day + d} · pirates <b class="risk-${risk}">${risk}</b>${t.shipyard ? ' · 🛠️' : ''}${t.bank ? ' · 🏦' : ''}</p></div></div>
         ${(s.contracts ?? []).filter(c => c.to === target).map(c => `<p class="advice job">📋 Contract: deliver ${c.qty} ${GOOD[c.good].emoji} here by day ${c.due} for <b class="pos">+${fmt(c.reward)}</b> (you have ${s.cargo[c.good]})</p>`).join('')}
         ${hints && hints[target] ? `<p class="advice">🧠 ${hints[target]!.profit > 0 ? `Best haul: ${hints[target]!.good ? `buy ${GOOD[hints[target]!.good!].emoji} ${GOOD[hints[target]!.good!].name} here` : 'sell your cargo there'} for about <b class="pos">+${fmt(hints[target]!.profit)}</b>` : 'No profitable haul to here right now.'}</p>` : ''}
+        <p class="dest-tip">${tipLine}</p>
         ${(() => { const c = E.tripCosts(s, target!); return c.fee || c.interest ? `<p class="fine trip-cost">On the way: ${c.fee ? `🚛 freighter fees ${fmt(c.fee)}` : ''}${c.fee && c.interest ? ' · ' : ''}${c.interest ? `loan interest about ${fmt(c.interest)}` : ''}${c.fee > s.cash ? ' <b class="neg">(more than your credits: the rest goes on your loan)</b>' : ''}</p>` : ''; })()}
         <button class="btn primary big" id="launch" data-autofocus ${ok ? '' : 'disabled'}>${ok ? `Launch to ${t.name} 🚀` : 'Not enough days left'}</button>
         ${evs.length ? `<div class="dest-news">${evs.slice(0, 2).map(n => `<span class="${n.status}">${n.status === 'rumor' ? `Rumor (in ${n.days}d)` : 'Now'}: ${esc(n.text)}</span>`).join('')}</div>` : ''}
         <table class="cmp"><thead><tr><th>Good</th><th>Buy here</th><th>${live ? `There, day ${seen.day}` : 'Sells there'}</th><th>Profit each</th></tr></thead><tbody>
-        ${(() => { const ok = (g: GoodId) => E.canSellHere(s, g, target!), gains = GOODS.map(g => s.cargo[g.id] || !ok(g.id) || !E.canBuyHere(s, g.id) ? -Infinity : seen.sell[g.id] - E.buyPrice(s, g.id)); const top = Math.max(...gains); return GOODS.map((g, gi) => {
-          const hereB = E.buyPrice(s, g.id), thereS: number | undefined = ok(g.id) ? seen.sell[g.id] : undefined, best = top > 0 && gains[gi] === top;
+        ${(() => { const ok = (g: GoodId) => E.canSellHere(s, g, target!); return GOODS.map(g => {
+          const hereB = E.buyPrice(s, g.id), thereS: number | undefined = ok(g.id) ? seen.sell[g.id] : undefined, best = star?.g.id === g.id;
           const gain = thereS !== undefined ? thereS - hereB : 0;
           const ownGain = s.cargo[g.id] && thereS !== undefined ? thereS - s.paid[g.id] : null;
           return `<tr class="${s.cargo[g.id] ? 'own' : ''}${best ? ' best' : ''}"><td>${g.emoji} <span class="gn">${g.name}</span>${s.cargo[g.id] ? ` <small>×${s.cargo[g.id]}</small>` : ''}</td><td>${E.canBuyHere(s, g.id) ? fmt(hereB) : '<span class="neg">sold out</span>'}</td><td>${thereS !== undefined ? fmt(thereS) : '<span class="neg">🚫 no buyers</span>'}</td>
-            <td class="${(ownGain ?? gain) > 0 ? 'pos' : 'neg'}">${thereS === undefined || (ownGain === null && !E.canBuyHere(s, g.id)) ? '' : `${(ownGain ?? gain) > 0 ? '+' : '−'}${fmt(Math.abs(ownGain ?? gain))}${best ? ' ⭐' : ''}`}</td></tr>`;
+            <td class="${(ownGain ?? gain) > 0 ? 'pos' : 'neg'}">${thereS === undefined || (ownGain === null && !E.canBuyHere(s, g.id)) ? '' : `${Math.round(ownGain ?? gain) === 0 ? '' : (ownGain ?? gain) > 0 ? '+' : '−'}${fmt(Math.abs(ownGain ?? gain))}${best ? ' ⭐' : ''}`}</td></tr>`;
         }).join(''); })()}</tbody></table>
-        <p class="fine">${live ? `📡 Your Trade Scanner shows the prices for the day you arrive (day ${seen.day}), including the news.` : `Today's prices there. They can drift a little by the time you arrive, and the news can move them more. ⭐ = best profit per crate. A Trade Scanner shows arrival-day prices.`}</p>
+        <p class="fine">${live ? `📡 Your Trade Scanner shows the prices for the day you arrive (day ${seen.day}), including the news.` : `Today's prices there. They can drift a little by the time you arrive, and the news can move them more. ⭐ = the best load you can afford and fit. A Trade Scanner shows arrival-day prices.`}</p>
         `;
     }
     return `<div class="map-head"><h2>Star Map</h2><button class="btn ghost small" data-close>✕ Close</button></div>
@@ -516,6 +531,7 @@ function finishTrip() {
   ov.classList.add('fade');
   setTimeout(() => { ov.classList.remove('show', 'fade'); ov.innerHTML = ''; }, 350);
   render();
+  window.scrollTo({ top: 0 });
   $('#port')?.classList.add('arrive');
   toast(`Arrived at <b>${PORT[s.port].name}</b> · Day ${s.day}`);
   if (E.offersHere(s).length && (s.contracts?.length ?? 0) < E.MAX_CONTRACTS && s.day <= 3 && !s.stats.delivered) setTimeout(() => toast('📋 New jobs on the board here. Press <b>Jobs</b> to see them.'), 600);
@@ -527,6 +543,7 @@ const ENC_ART: Record<E.Encounter['kind'], [string, string, string]> = {
   crate: ['📦', 'Floating crate!', 'Somebody lost some cargo out here. Finders keepers!'],
   trader: ['🛸', 'Wandering trader', 'A tiny saucer pulls up beside you. "Psst. Want a bargain?"'],
   derelict: ['🛰️', 'Derelict ship', 'An old cargo ship drifts in the dark, lights flickering. Nobody answers your hails.'],
+  whale: ['🐋', 'Space whale!', 'A giant glowing space whale glides past, humming a deep, friendly song.'],
   distress: ['🆘', 'Distress call!', 'A space taxi full of tourists ran out of fuel. "Can anybody hear us? Please help!"'],
   asteroids: ['☄️', 'Asteroid field', 'Tumbling rocks block the lane. Some of them glow with valuable ore…'],
 };
@@ -587,6 +604,7 @@ function renderJobs() {
   const s = S!, el = $('#jobs');
   if (!el) return;
   const active = s.contracts ?? [], offers = E.offersHere(s);
+  el.classList.toggle('has-ready', active.some(c => E.canDeliver(s, c)));
   el.innerHTML = `<div class="jobs-head"><h3>📋 Contracts <small>${active.length}/${E.MAX_CONTRACTS}</small></h3>
       <button class="chip ${offers.length ? 'primary' : ''}" id="job-board">Jobs here${offers.length ? ` · ${offers.length}` : ''}</button></div>
     ${active.length ? `<ul>${active.map(c => {
@@ -728,6 +746,7 @@ function showShipyard() {
   };
   openModal(`<h2>🛠️ ${p.name} Shipyard</h2>
     <div class="yard-ship">${shipArt(look(s), { cls: 'grow', flame: false })}<p class="dim">Your ship: ${HOLD_LEVELS[s.hold]}-crate hold · ${['basic engines', 'Engines I', 'Engines II', 'Engines III'][s.engine]}${s.shields ? ` · Shields ${s.shields}` : ''}${s.freighter ? ` · towing a ${FREIGHTERS[s.freighter].name}` : ''}</p></div>
+    ${E.daysLeft(s) <= 4 ? `<p class="tip">⏳ Only ${E.daysLeft(s)} day${E.daysLeft(s) === 1 ? '' : 's'} left. Upgrades don't count toward your score, so make sure one pays for itself.</p>` : ''}
     <p class="tag">You have ${cr(s.cash)}. Every upgrade shows on your ship. Some modules unlock after a base upgrade.</p>
     <div class="tree">${branches.map(([name, ids]) => `<section class="branch"><h3>${name}</h3>${ids.map((u, i) => node(u, i > 0)).join('')}</section>`).join('')}</div>
     <button class="btn ghost" data-close data-autofocus>Done</button>`,
