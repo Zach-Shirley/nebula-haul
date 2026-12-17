@@ -571,11 +571,11 @@ export function encounterChoices(s: State): Choice[] {
   switch (e.kind) {
     case 'pirates': {
       const flee = fleeOdds(s, e.strength), fight = fightOdds(s, e.strength);
-      const hasCargo = totalCargo(s) > 0;
+      const hasCargo = totalCargo(s) > 0 && !e.boss;
       return [
-        { id: 'pay', label: 'Pay them off', detail: hasCargo ? 'Hand over a fifth of your cargo. Safe.' : `Hand over ${num(payCash(s))} credits. Safe.` },
+        { id: 'pay', label: 'Pay them off', detail: hasCargo ? 'Hand over a fifth of your cargo. Safe.' : `Hand over ${num(Math.min(s.cash, payCash(s)))} credits. Safe.${e.boss ? ' The hunt goes on.' : ''}` },
         { id: 'flee', label: 'Hit the boosters', detail: 'Escape cleanly, or lose about a third of your cargo. Engines help.', odds: flee },
-        { id: 'fight', label: 'Fight back', detail: 'Win loot, or lose about a third of your cargo and pay for repairs. Shields help.', odds: fight },
+        { id: 'fight', label: 'Fight back', detail: `Win loot${e.boss ? ' and the bounty' : ''}, or lose about a third of your cargo and pay about ${num(repairFee(s))} for repairs. Shields help.`, odds: fight },
       ];
     }
     case 'storm': {
@@ -626,7 +626,14 @@ export const boardOdds = (s: State) => clamp(0.6 + 0.08 * shieldLvl(s) + 0.15 * 
 export const rockOdds = (s: State) => clamp(0.45 + 0.13 * engineLvl(s) + 0.18 * level(s, 'afterburner'), 0.1, 0.95);
 const rockLoss = (s: State) => totalCargo(s) ? 0.2 : 0;
 export const stormLoss = (s: State) => Math.max(0.03, 0.28 - 0.08 * shieldLvl(s));
-const payCash = (s: State) => Math.max(50 * MONEY, Math.round(s.cash * 0.12));
+const payCash = (s: State) => {
+  const base = Math.max(50 * MONEY, Math.round(s.cash * 0.12)), e = s.encounter;
+  // a wanted captain takes a toll, never more than 40% of the bounty on their head
+  return e?.kind === 'pirates' && e.boss && s.bounty?.name === e.boss ? Math.min(base, Math.round(s.bounty.reward * BOSS_TOLL)) : base;
+};
+export const BOSS_TOLL = 0.4, CAREER_REPAIR_CAP = 120000;
+/** Repairs after a lost fight: 8% of your credits, capped in a Career so a late-game loss stings but never ruins you. */
+export const repairFee = (s: State) => Math.min(s.cash, Math.round(s.cash * 0.08), isCareer(s) ? CAREER_REPAIR_CAP : Infinity);
 function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b, v)); }
 
 /** Lose a share of the whole cargo. Part-crates carry over from good to good (cheapest first), so a small,
@@ -661,7 +668,7 @@ export function resolveEncounter(s: State, choice: string): Outcome {
   switch (e.kind) {
     case 'pirates': {
       if (choice === 'pay') {
-        if (totalCargo(s) > 0) {
+        if (totalCargo(s) > 0 && !e.boss) {
           const lost = loseCargo(s, 0.2);
           if (!lost.length) { const p = Math.min(s.cash, payCash(s)); s.cash -= p; lost.push(`${num(p)} credits`); }
           out = { good: false, title: 'Paid off', text: `The pirates grab ${lost.join(', ')} and wave goodbye.` };
@@ -693,7 +700,7 @@ export function resolveEncounter(s: State, choice: string): Outcome {
           }
         } else {
           const lost = loseCargo(s, 0.35);
-          const fee = Math.min(s.cash, Math.round(s.cash * 0.08));
+          const fee = repairFee(s);
           s.cash -= fee;
           out = { good: false, title: 'Defeated', text: `They take ${lost.length ? lost.join(', ') : 'nothing'}, and repairs cost ${num(fee)} credits.` };
         }

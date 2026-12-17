@@ -233,6 +233,33 @@ describe('career mode', () => {
     expect(s.cash).toBeGreaterThan(cash0 + b!.reward * 0.9);
   });
 
+  it('a wanted captain\'s toll stays below the bounty, and late-game repairs are capped', () => {
+    const s = career(23); s.cash = 5e8; s.cargo.relics = 10;
+    s.bounty = { name: 'Baron Scrapjaw', port: 'moss', strength: 6, reward: 1e6, rep: 20, due: s.day + 5 };
+    s.encounter = { kind: 'pirates', strength: 6, boss: 'Baron Scrapjaw' };
+    const pay = E.encounterChoices(s).find(c => c.id === 'pay')!;
+    expect(pay.detail).toContain('400,000 credits'); // 40% of the bounty, not 12% of 500M, and never cargo
+    const before = s.cash;
+    E.resolveEncounter(s, 'pay');
+    expect(before - s.cash).toBe(400000);
+    expect(s.cargo.relics).toBe(10);
+    expect(s.bounty).toBeDefined(); // the hunt goes on
+    expect(E.repairFee(s)).toBe(E.CAREER_REPAIR_CAP);
+    const c = E.newGame('classic', 1); c.cash = 5e6;
+    expect(E.repairFee(c)).toBe(400000); // timed runs unchanged: 8%
+  });
+
+  it('a lost fight in a career costs at most the repair cap', () => {
+    const s = career(24); s.cash = 3e8;
+    s.encounter = { kind: 'pirates', strength: 7 };
+    const base = JSON.stringify(s);
+    const seed = Array.from({ length: 60 }, (_, k) => k + 1).find(k => { const c = JSON.parse(base); c.rng = k; return E.resolveEncounter(c, 'fight').title === 'Defeated'; })!;
+    s.rng = seed;
+    const before = s.cash;
+    E.resolveEncounter(s, 'fight');
+    expect(before - s.cash).toBe(E.CAREER_REPAIR_CAP);
+  });
+
   it('an unclaimed bounty lapses on its due day', () => {
     const s = career(22); E.gainRep(s, REP_TIERS[2].min);
     s.bounty = { name: 'X', port: 'moss', strength: 5, reward: 1, rep: 1, due: s.day + 1 };
