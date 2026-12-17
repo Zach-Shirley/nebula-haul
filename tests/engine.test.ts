@@ -68,7 +68,7 @@ describe('markets', () => {
     const s = E.newGame('marathon', 11);
     for (let d = 0; d < 49; d++) {
       E.advanceDay(s);
-      for (const p of PORTS) for (const g of GOOD_IDS) {
+      for (const p of E.worldPorts(s)) for (const { id: g } of E.worldGoods(s)) {
         const r = E.refPrice(s, p.id, g);
         expect(r).toBeGreaterThan(0);
         expect(Number.isFinite(r)).toBe(true);

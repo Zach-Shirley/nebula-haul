@@ -552,3 +552,35 @@ body:has(.travel.show:not(.fade)) .game { opacity: 0; pointer-events: none; }
   .port-info .tags .static { display: none; }
   .port h2 { margin: 0; }
 }
+
+/* ---------- Career ---------- */
+.career-card { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 16px; border-radius: 20px; border: 1px solid rgba(255, 207, 92, .45); background: linear-gradient(135deg, rgba(255, 207, 92, .12), rgba(155, 92, 255, .14)); text-align: left; }
+.career-card > div { flex: 1 1 220px; display: flex; flex-direction: column; gap: 4px; }
+.career-card b { font-size: 17px; }
+.career-card small { color: var(--dim); line-height: 1.4; }
+.career-card em { font-style: normal; font-size: 13px; color: var(--gold); font-weight: 700; }
+.modes-h { width: 100%; margin: 6px 0 -2px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); text-align: left; }
+.rep { font-weight: 800; color: var(--gold); }
+.bar.rep i { background: linear-gradient(90deg, #ffcf5c, #ff8a5c); box-shadow: 0 0 10px rgba(255, 207, 92, .55); }
+.goal-next { display: flex; width: 100%; align-items: center; gap: 8px; margin-top: 8px; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255,255,255,.05); color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; line-height: 1.35; }
+.goal-next span { margin-left: auto; color: var(--dim); font-weight: 700; white-space: nowrap; }
+.goal-next:hover { border-color: rgba(255, 207, 92, .5); }
+.ships { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.shipc { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 16px; background: rgba(255,255,255,.05); border: 1px solid var(--line); }
+.shipc > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.shipc.mine { border-color: rgba(255, 207, 92, .55); background: rgba(255, 207, 92, .08); }
+.shipc.no { opacity: .62; }
+.goals { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 6px; }
+.goals li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 12px; background: rgba(255,255,255,.04); }
+.goals li > div { display: flex; flex-direction: column; gap: 2px; }
+.goals li small { color: var(--dim); line-height: 1.35; }
+.goals li.got { background: rgba(98, 230, 160, .08); }
+.col-btns { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.offer > div:first-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.big-num { font-size: 34px; font-weight: 800; text-align: center; margin: 6px 0 16px; }
+.node.locked .orb { fill: rgba(255,255,255,.18); }
+.node.locked .pname { opacity: .55; }
+@media (max-width: 420px) { .actions.six .act { font-size: 10px; min-height: 54px; } .actions.six .act span { font-size: 17px; } .actions.six .act kbd { display: none; } }
+.goal-next em { font-style: normal; }
+#cash-pill { flex: 1.4; }
+@media (max-width: 480px) { .pill.day { flex: .75; } }
