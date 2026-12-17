@@ -686,7 +686,7 @@ function showJobs() {
   const s = S!;
   const offers = E.offersHere(s), active = s.contracts ?? [], full = active.length >= E.maxContracts(s);
   openModal(`<h2>📋 Job board · ${PORT[s.port].name}</h2>
-    <p class="tag">Bring the goods to the port before the deadline. You hand the goods over and get paid the reward, so buy them as cheaply as you can! Goods in your warehouse at that port count too. Bigger captains get bigger jobs.</p>
+    <p class="tag">Bring the goods to the port before the deadline. You hand the goods over and get paid the reward, so buy them as cheaply as you can! Goods in your warehouse at that port count too. Bigger captains get bigger jobs.${E.isCareer(s) ? ` <b>Delivering raises your reputation (+${6 + 2 * E.tier(s)}); missing a deadline costs 4, dropping a job costs 2.</b>` : ''}</p>
     ${offers.length ? `<div class="offers">${offers.map(c => {
       const need = Math.max(0, c.qty - s.cargo[c.good]), cost = E.quoteBuy(s, c.good, need);
       const short = need > 0 && E.canBuyHere(s, c.good) && cost > s.cash, room = need > E.holdFree(s, c.good);

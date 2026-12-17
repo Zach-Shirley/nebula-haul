@@ -832,7 +832,7 @@ export function deliver(s: State, id: number): number {
   return c.reward;
 }
 export function abandonContract(s: State, id: number) {
-  if (s.contracts?.some(x => x.id === id)) gainRep(s, -4);
+  if (s.contracts?.some(x => x.id === id)) gainRep(s, -2);
   s.contracts = (s.contracts ?? []).filter(x => x.id !== id);
 }
 function expireContracts(s: State) {
@@ -840,7 +840,7 @@ function expireContracts(s: State) {
   const late = s.contracts.filter(c => s.day > c.due);
   if (!late.length) return;
   s.contracts = s.contracts.filter(c => s.day <= c.due);
-  gainRep(s, -8 * late.length);
+  gainRep(s, -4 * late.length);
   (s.expired ??= []).push(...late.map(c => `${c.qty} ${GOOD[c.good].name} to ${PORT[c.to].name}`));
 }
 
