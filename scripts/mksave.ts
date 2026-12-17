@@ -16,4 +16,23 @@ const st = E.newGame('career', 43);
 st.debt = 0; E.gainRep(st, 5000); st.notes = []; st.port = 'nova'; st.station = true; st.modules = { ring: 1 }; st.cash = 9e8; st.ship = 5;
 for (let d = 0; d < 9; d++) E.advanceDay(st); st.notes = []; st.goals = E.GOALS_CAREER.slice(0, 26).map(g => g.id);
 st.lastSeen = Date.now() - 5 * 3.6e6;
-writeFileSync(process.argv[2], JSON.stringify({ career: c, old, station: st }));
+// mid-trip scenarios for the skipped paths: pirates, a storm, and being broke where no bank lends
+const trip = (seed: number, enc: any, rngOff = 0) => {
+  const t = E.newGame('career', seed); t.notes = []; t.cash = 8000; t.debt = 0;
+  for (let d = 0; d < 9; d++) E.advanceDay(t); t.notes = [];
+  t.cargo.gum = 30; t.paid.gum = 120; t.travel = { from: 'nova', to: 'moss', days: 2 }; t.encounter = enc; t.rng = (t.rng + rngOff) >>> 0;
+  return t;
+};
+const broke = (again: boolean) => {
+  const b = E.newGame('career', 61); b.notes = [];
+  for (let d = 0; d < 40; d++) E.advanceDay(b); b.notes = [];
+  b.port = 'rust'; b.cash = 0; b.debt = 3000; for (const g of Object.keys(b.cargo)) (b.cargo as any)[g] = 0;
+  if (again) { b.rescued = true; b.rescuedDay = b.day - 3; }
+  return b;
+};
+const paths = {
+  pirates: [0, 1, 2, 3].map(k => trip(70 + k, { kind: 'pirates', strength: 2 }, k * 7919)),
+  storm: [0, 1].map(k => trip(80 + k, { kind: 'storm' }, k * 104729)),
+  broke: broke(false), brokeAgain: broke(true),
+};
+writeFileSync(process.argv[2], JSON.stringify({ career: c, old, station: st, paths }));

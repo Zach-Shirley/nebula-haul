@@ -180,6 +180,8 @@ h1, h2, h3 { margin: 0; }
 .act { flex: 1 1 0; max-width: 170px; min-height: 60px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 18px; border: 1px solid var(--line); background: var(--glass2); backdrop-filter: blur(14px); font-weight: 600; font-size: 13px; position: relative; transition: transform .12s; }
 .act span { font-size: 20px; line-height: 1; }
 .act kbd { position: absolute; top: 5px; right: 6px; }
+.act i.wide { font-style: normal; }
+@media (max-width: 420px) { .act i.wide { display: none; } }
 .act:active:not(:disabled) { transform: scale(.95); }
 .act.primary { background: var(--grad); color: #0a0820; border-color: transparent; box-shadow: 0 8px 30px rgba(155,92,255,.5); font-size: 15px; }
 .act.primary kbd { background: rgba(0,0,0,.15); color: #0a0820; }
@@ -342,7 +344,9 @@ input[type=range] { width: 100%; accent-color: var(--violet); height: 32px; }
 .toast.t-bad { border-color: rgba(255,93,115,.5); }
 .toast.out { opacity: 0; transform: translateY(-10px); }
 /* with a sheet open, toasts move out of the way of its title: to the very top on phones, beside it on wide screens */
-body:has(.modal.show) .toasts { top: calc(6px + env(safe-area-inset-top)); }
+/* phones: in port, toasts sit just above the action bar so the port name stays readable */
+@media (max-width: 560px) { .toasts { top: auto; bottom: calc(84px + env(safe-area-inset-bottom)); flex-direction: column-reverse; } }
+body:has(.modal.show) .toasts { top: calc(6px + env(safe-area-inset-top)); bottom: auto; flex-direction: column; }
 @media (max-width: 899px) { body:has(.modal.show) .toast:not(:last-child) { display: none; } }
 @media (min-width: 900px) { body:has(.modal.show) .toasts { top: calc(16px + env(safe-area-inset-top)); left: auto; right: 16px; width: min(320px, 26vw); align-items: flex-end; } }
 .nowrap, [data-deliver], [data-drop] { white-space: nowrap; }
