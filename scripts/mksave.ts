@@ -11,4 +11,9 @@ c.lastSeen = Date.now() - 5 * 3.6e6;
 const old: any = JSON.parse(JSON.stringify(E.newGame('classic', 9)));
 for (const o of [old.cargo, old.paid, ...['jitter', 'drift', 'pressure', 'prevRef'].flatMap(k => Object.values(old[k]))]) for (const g of ['tea', 'silk', 'chips', 'pearls']) delete (o as any)[g];
 old.day = 6;
-writeFileSync(process.argv[2], JSON.stringify({ career: c, old }));
+// a station owner, back at Nova after 5 hours with one module built
+const st = E.newGame('career', 43);
+st.debt = 0; E.gainRep(st, 5000); st.notes = []; st.port = 'nova'; st.station = true; st.modules = { ring: 1 }; st.cash = 9e8; st.ship = 5;
+for (let d = 0; d < 9; d++) E.advanceDay(st); st.notes = []; st.goals = E.GOALS_CAREER.slice(0, 26).map(g => g.id);
+st.lastSeen = Date.now() - 5 * 3.6e6;
+writeFileSync(process.argv[2], JSON.stringify({ career: c, old, station: st }));

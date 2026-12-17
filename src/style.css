@@ -234,6 +234,9 @@ input[type=range] { width: 100%; accent-color: var(--violet); height: 32px; }
 .node .hit { fill: transparent; }
 .node .orb { transition: r .2s; }
 .node .ring { fill: none; stroke: rgba(255,255,255,.45); stroke-width: .5; transform-box: fill-box; transform-origin: center; transform: rotate(-15deg); pointer-events: none; }
+.node .owned { fill: none; stroke: #ffd36b; stroke-width: .6; stroke-dasharray: 1.6 1.2; opacity: .85; pointer-events: none; animation: own-spin 24s linear infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes own-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .node .owned { animation: none; } }
 .node .pname { fill: var(--text); font-size: 4px; text-anchor: middle; font-weight: 600; paint-order: stroke; stroke: rgba(7,8,24,.9); stroke-width: 1px; }
 .node .pnum { fill: var(--cyan); font-size: 3.2px; font-weight: 800; }
 @media (hover: none) { .node .pnum { display: none; } }

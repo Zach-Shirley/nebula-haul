@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as E from '../src/engine';
-import { PORTS, GOOD_IDS, SHIPS, HAULERS, REP_TIERS, OFFLINE_CAP_HOURS, STATION_COST } from '../src/data';
+import { PORTS, GOOD_IDS, SHIPS, HAULERS, REP_TIERS, OFFLINE_CAP_HOURS, STATION_COST, MODULES } from '../src/data';
 
 const career = (seed = 7) => E.newGame('career', seed);
 
@@ -130,7 +130,7 @@ describe('career mode', () => {
     expect(E.maxContracts(s)).toBe(6);
   });
 
-  it('career goals tick off and the station is the last one', () => {
+  it('career goals tick off, and the station comes before its modules', () => {
     const s = career();
     expect(E.nextGoal(s)?.id).toBe('first');
     s.stats.profit = 1;
@@ -142,6 +142,40 @@ describe('career mode', () => {
     expect(E.buyStation(s)).toBe(true);
     expect(E.checkGoals(s).map(g => g.id)).toContain('station');
     expect(E.GOALS_CAREER.length).toBeGreaterThanOrEqual(20);
+    const ids = E.GOALS_CAREER.map(g => g.id);
+    expect(ids.indexOf('station')).toBeLessThan(ids.indexOf('module1'));
+    expect(ids.indexOf('fullstation')).toBeLessThan(ids.indexOf('w10b')); // the endless stretch goal comes last
+  });
+
+  it('station modules: owners only, built at Nova, three levels, and each one does its job', () => {
+    const s = career(31); s.port = 'nova'; s.cash = 1e11;
+    expect(E.canBuildModule(s, 'ring')).toBe('Own Nova Dock first');
+    expect(E.rentDaily(s)).toBe(0);
+    s.station = true;
+    s.port = 'moss'; expect(E.buildModule(s, 'ring')).toBe(false); s.port = 'nova';
+    const t = E.tier(s), slots = E.fleetMax(t, s);
+    for (let i = 0; i < 3; i++) for (const m of MODULES) expect(E.buildModule(s, m.id)).toBe(true);
+    expect(E.buildModule(s, 'ring')).toBe(false);
+    expect(E.canBuildModule(s, 'hangar')).toBe('Fully built');
+    expect(E.modulesBuilt(s)).toBe(9);
+    const spent = MODULES.reduce((a, m) => a + m.costs.reduce((x, y) => x + y, 0), 0);
+    expect(s.cash).toBe(1e11 - spent);
+    expect(E.fleetMax(t, s)).toBe(slots + 6);
+    expect(E.patrolMult(s)).toBe(0.3);
+    const c = s.cash; E.advanceDay(s);
+    expect(s.cash - c).toBeGreaterThanOrEqual(10e6 - 1e5); // a day of rent, less any small costs
+    expect(s.rentPaid).toBe(10e6);
+    expect(E.checkGoals(s).map(g => g.id)).toEqual(expect.arrayContaining(['module1', 'fullstation', 'w10b']));
+  });
+
+  it('docking rent is paid while you are away, even with no haulers, and old saves have no modules', () => {
+    const s = career(32); s.station = true; s.modules = { ring: 1 };
+    const now = Date.now(); s.lastSeen = now - 3 * 3.6e6;
+    const a = E.offlineHaul(s, now)!;
+    expect(a.days).toBe(3); expect(a.rent).toBe(3 * 1.5e6); expect(a.earned).toBe(a.rent);
+    const old: any = JSON.parse(JSON.stringify(career(33))); delete old.modules; delete old.rentPaid;
+    const m = E.migrate(old);
+    expect(E.modulesBuilt(m)).toBe(0); expect(E.patrolMult(m)).toBe(1);
   });
 
   it('career debt interest is capped per day', () => {
