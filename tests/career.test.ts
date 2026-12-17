@@ -294,6 +294,20 @@ describe('career mode', () => {
     expect(before - s.cash).toBe(E.CAREER_REPAIR_CAP);
   });
 
+  it('paying pirates off leaves the goods your contracts need', () => {
+    const s = career(41); s.cash = 1e6;
+    s.cargo.silk = 11; s.cargo.gum = 10;
+    s.contracts = [{ id: 1, good: 'silk', qty: 11, to: 'moss', reward: 160000, due: s.day + 9 } as any];
+    s.encounter = { kind: 'pirates', strength: 3 } as any;
+    expect(E.encounterChoices(s).find(c => c.id === 'pay')!.detail).toContain('contracts are kept');
+    E.resolveEncounter(s, 'pay');
+    expect(s.cargo.silk).toBe(11); expect(s.cargo.gum).toBe(8);
+    // with nothing spare aboard, they take credits instead
+    s.cargo.gum = 0; s.encounter = { kind: 'pirates', strength: 3 } as any;
+    const cash = s.cash; E.resolveEncounter(s, 'pay');
+    expect(s.cargo.silk).toBe(11); expect(s.cash).toBeLessThan(cash);
+  });
+
   it('an unclaimed bounty lapses on its due day', () => {
     const s = career(22); E.gainRep(s, REP_TIERS[2].min);
     s.bounty = { name: 'X', port: 'moss', strength: 5, reward: 1, rep: 1, due: s.day + 1 };

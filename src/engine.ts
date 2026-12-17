@@ -573,9 +573,9 @@ export function encounterChoices(s: State): Choice[] {
   switch (e.kind) {
     case 'pirates': {
       const flee = fleeOdds(s, e.strength), fight = fightOdds(s, e.strength);
-      const hasCargo = totalCargo(s) > 0 && !e.boss;
+      const hasCargo = spareCargo(s) > 0 && !e.boss;
       return [
-        { id: 'pay', label: 'Pay them off', detail: hasCargo ? 'Hand over a fifth of your cargo. Safe.' : `Hand over ${num(Math.min(s.cash, payCash(s)))} credits. Safe.${e.boss ? ' The hunt goes on.' : ''}` },
+        { id: 'pay', label: 'Pay them off', detail: hasCargo ? `Hand over a fifth of your cargo. Safe.${spareCargo(s) < totalCargo(s) ? ' Goods for your contracts are kept.' : ''}` : `Hand over ${num(Math.min(s.cash, payCash(s)))} credits. Safe.${e.boss ? ' The hunt goes on.' : ''}` },
         { id: 'flee', label: 'Hit the boosters', detail: 'Escape cleanly, or lose about a third of your cargo. Engines help.', odds: flee },
         { id: 'fight', label: 'Fight back', detail: `Win loot${e.boss ? ' and the bounty' : ''}, or lose about a third of your cargo and pay about ${num(repairFee(s))} for repairs. Shields help.`, odds: fight },
       ];
@@ -640,12 +640,16 @@ function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b,
 
 /** Lose a share of the whole cargo. Part-crates carry over from good to good (cheapest first), so a small,
  *  expensive load is not rounded up into losing far more than the share. */
-export function loseCargo(s: State, frac: number): string[] {
+/** Crates of a good your accepted contracts still need (kept safe when you pay pirates off). */
+export const jobCargo = (s: State, g: GoodId) => Math.min(s.cargo[g], (s.contracts ?? []).filter(c => c.good === g).reduce((a, c) => a + c.qty, 0));
+export const spareCargo = (s: State) => GOOD_IDS.reduce((a, g) => a + s.cargo[g] - jobCargo(s, g), 0);
+export function loseCargo(s: State, frac: number, keepJobs = false): string[] {
   const lost: string[] = [];
   let carry = 0;
   for (const g of GOOD_IDS) {
-    carry += s.cargo[g] * frac;
-    const n = Math.min(s.cargo[g], Math.floor(carry + 1e-9));
+    const free = s.cargo[g] - (keepJobs ? jobCargo(s, g) : 0);
+    carry += free * frac;
+    const n = Math.min(free, Math.floor(carry + 1e-9));
     if (n <= 0) continue;
     carry -= n;
     s.cargo[g] -= n; lost.push(`${n} ${GOOD[g].name}`);
@@ -670,8 +674,8 @@ export function resolveEncounter(s: State, choice: string): Outcome {
   switch (e.kind) {
     case 'pirates': {
       if (choice === 'pay') {
-        if (totalCargo(s) > 0 && !e.boss) {
-          const lost = loseCargo(s, 0.2);
+        if (spareCargo(s) > 0 && !e.boss) {
+          const lost = loseCargo(s, 0.2, true); // they leave the goods your contracts need
           if (!lost.length) { const p = Math.min(s.cash, payCash(s)); s.cash -= p; lost.push(`${num(p)} credits`); }
           out = { good: false, title: 'Paid off', text: `The pirates grab ${lost.join(', ')} and wave goodbye.` };
         } else {

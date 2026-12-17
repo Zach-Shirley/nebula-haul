@@ -528,8 +528,10 @@ function showMap(initial?: PortId) {
       const risk = E.dangerLabel(s, target);
       const evs = E.news(s).filter(n => n.event.port === target || n.event.port === null);
       // In words, right above Launch: what your cargo would earn there, or the best good to load first.
-      const carried = E.tradeGoods(s).filter(g => s.cargo[g.id]), sellable = carried.filter(g => E.canSellHere(s, g.id, target!));
-      const cargoGain = sellable.reduce((a, g) => a + (seen.sell[g.id] - s.paid[g.id]) * s.cargo[g.id], 0);
+      // goods held for contracts are not for sale, so they do not count here
+      const spare = (g: GoodId) => s.cargo[g] - E.jobCargo(s, g);
+      const carried = E.tradeGoods(s).filter(g => spare(g.id) > 0), sellable = carried.filter(g => E.canSellHere(s, g.id, target!));
+      const cargoGain = sellable.reduce((a, g) => a + (seen.sell[g.id] - s.paid[g.id]) * spare(g.id), 0);
       // The ⭐: the best whole load, counting what you can afford and fit (one pricey crate can earn less than a hold of cheap ones).
       const loads = E.tradeGoods(s).map(g => ({ g, each: seen.sell[g.id] - E.buyPrice(s, g.id), n: E.canSellHere(s, g.id, target!) ? E.maxBuy(s, g.id) : 0 }))
         .filter(l => l.each > 0 && l.n > 0).sort((a, b) => b.each * b.n - a.each * a.n);
@@ -695,7 +697,7 @@ function doWait() {
 // ---------- Contracts ----------
 function jobLine(c: E.Contract) {
   const s = S!, left = c.due - s.day;
-  return `<span class="jl-good">${GOOD[c.good].emoji} <b>${c.qty}</b> ${GOOD[c.good].name}</span> → <b>${PORT[c.to].name}</b>
+  return `<span class="jl-good">${GOOD[c.good].emoji} <b>${c.qty}</b> ${GOOD[c.good].name}</span> <span class="nowrap">→ <b>${PORT[c.to].name}</b></span>
     <span class="jl-meta">by day ${c.due} · <span class="${left <= 2 ? 'neg' : ''}">${left} day${left === 1 ? '' : 's'} left</span> · <b class="pos">+${fmt(c.reward)}</b></span>`;
 }
 function renderJobs() {
@@ -957,7 +959,7 @@ function showBank() {
   const tomorrow = Math.ceil(s.debt * INTEREST);
   openModal(`<h2>🏦 Bank of Bort</h2>
     <div class="bank-stats"><div><small>Credits</small><b title="${fmt(s.cash)}">${s.cash >= 1e8 ? crs(s.cash) : cr(s.cash)}</b></div><div><small>Debt</small><b class="${s.debt ? 'neg' : 'pos'}">${s.debt ? (s.debt >= 1e8 ? crs(s.debt) : cr(s.debt)) : 'None!'}</b></div></div>
-    <p class="tag">${s.debt ? `Your debt grows ${Math.round(INTEREST * 100)}% a day (+${fmt(tomorrow)} tomorrow). Debt is taken off your final score.` : 'You are debt free. Bort is very proud of you.'}</p>
+    <p class="tag">${s.debt ? `Your debt grows ${Math.round(INTEREST * 100)}% a day (+${fmt(tomorrow)} tomorrow). ${E.isCareer(s) ? `Interest is capped at ${fmt(E.CAREER_INTEREST_CAP)} a day in a Career.` : 'Debt is taken off your final score.'}` : 'You are debt free. Bort is very proud of you.'}</p>
     ${s.debt ? `<h3>Repay</h3><div class="quick">
       ${[5000, 20000, 100000].filter(n => n < Math.min(s.debt, s.cash)).map(n => `<button class="chip" data-r="${n}">${fmt(n)}</button>`).join('')}
       <button class="chip primary" data-r="all" ${s.debt && s.cash ? '' : 'disabled'}>Repay ${fmt(Math.min(s.debt, s.cash))}</button></div>` : ''}
@@ -1013,7 +1015,7 @@ function showStorage() {
   const elseHtml = elsewhere.length ? `<h3>Your other storage</h3><ul class="else">${elsewhere.map(p => `<li><b>${p.name}</b>: ${GOODS.filter(g => s.warehouses[p.id]![g.id]).map(g => `${g.emoji}×${s.warehouses[p.id]![g.id]}`).join(' ')}</li>`).join('')}</ul>` : '';
   if (!w) {
     openModal(`<h2>📦 Storage at ${PORT[s.port].name}</h2>
-      <p class="tag">Rent a warehouse here to stash up to ${WAREHOUSE_SPACE} crates. Stock up when prices crash, sell when news makes them spike, or keep goods ready for contracts that deliver here (stored goods count). Anything stored is sold for you at the end of the run.</p>
+      <p class="tag">Rent a warehouse here to stash up to ${WAREHOUSE_SPACE} crates. Stock up when prices crash, sell when news makes them spike, or keep goods ready for contracts that deliver here (stored goods count). ${E.isCareer(s) ? 'Stored goods count toward your worth.' : 'Anything stored is sold for you at the end of the run.'}</p>
       <button class="btn primary big" id="rent" ${s.cash >= WAREHOUSE_COST ? '' : 'disabled'} data-autofocus>Rent for ${cr(WAREHOUSE_COST)}</button>
       ${elseHtml}<button class="btn ghost" data-close>Close</button>`);
     $('#rent').onclick = () => { if (E.buyWarehouse(s)) { sfx('upgrade'); render(); showStorage(); } else sfx('error'); };
