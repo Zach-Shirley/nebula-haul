@@ -2,14 +2,15 @@
 import {
   GOODS, GOOD, GOOD_IDS, PORTS, PORT, HOLD_LEVELS, HOLD_COSTS, ENGINE_DAYS, ENGINE_COSTS, SHIELD_COSTS, SCANNER_COSTS, DECOY_COSTS, TURRET_COSTS, AFTERBURNER_COSTS, COMPUTER_COSTS,
   WAREHOUSE_COST, WAREHOUSE_SPACE, INTEREST, START_CASH, START_DEBT, MODES, FREIGHTERS, MONEY,
-  type GoodId, type PortId, type ModeId,
+  REP_TIERS, repTier, SHIPS, HAULERS, OFFLINE_CAP_HOURS, STATION_COST,
+  type GoodId, type PortId, type ModeId, type Port, type Good,
 } from './data';
 
 export type Stock = Record<GoodId, number>;
 
 export interface GameEvent {
   id: number;
-  kind: 'shortage' | 'glut' | 'boom' | 'bust' | 'raid' | 'calm' | 'soldout' | 'nobuy';
+  kind: 'shortage' | 'glut' | 'boom' | 'bust' | 'raid' | 'calm' | 'soldout' | 'nobuy' | 'blockade';
   good: GoodId | null; // null for raid/calm, which change pirate danger instead of prices
   port: PortId | null; // null = the whole galaxy
   mult: number;
@@ -81,7 +82,18 @@ export interface State {
   nextContractId?: number;
   expired?: string[];       // jobs that ran out, shown once then cleared
   notes?: string[];         // other one-off warnings for the screen, e.g. a fee that went on your loan
+  // ----- Career only -----
+  rep?: number;             // reputation points
+  ship?: number;            // index into SHIPS
+  fleet?: Hauler[];         // hired haulers running routes on their own
+  goals?: string[];         // career goals reached
+  lastSeen?: number;        // real time (ms) the career was last saved, for hauling while away
+  rescuedDay?: number;      // a career can be rescued again after 30 days
+  station?: boolean;        // bought Nova Dock: the last goal
+  haulLog?: number;         // what the fleet earned yesterday
 }
+
+export interface Hauler { id: number; type: number; from: PortId; to: PortId; good: GoodId; earned: number }
 
 // ---------- RNG (mulberry32, state kept in the save) ----------
 export function rand(s: State): number {
@@ -98,6 +110,21 @@ function gauss(s: State): number {
 }
 
 const emptyStock = (): Stock => Object.fromEntries(GOOD_IDS.map(g => [g, 0])) as Stock;
+
+// ---------- Which ports and goods exist in this game ----------
+export const isCareer = (s: State) => s.mode === 'career';
+const CORE_PORTS = PORTS.filter(p => !p.frontier), CORE_GOODS = GOODS.filter(g => !g.frontier);
+/** Ports whose markets run in this game: every port in a Career, the original eight in a timed run. */
+export const worldPorts = (s: State): Port[] => isCareer(s) ? PORTS : CORE_PORTS;
+export const worldGoods = (s: State): Good[] => isCareer(s) ? GOODS : CORE_GOODS;
+/** A frontier system opens at its reputation tier. */
+export const isOpen = (s: State, p: PortId) => !PORT[p].frontier || (isCareer(s) && tier(s) >= PORT[p].frontier!);
+/** Ports you can see on the map and fly to. */
+export const openPorts = (s: State): Port[] => worldPorts(s).filter(p => isOpen(s, p.id));
+/** Frontier goods join the markets once your first frontier system is open. */
+export const tradeGoods = (s: State): Good[] => isCareer(s) && tier(s) >= 1 ? GOODS : CORE_GOODS;
+export const tradable = (s: State, g: GoodId) => !GOOD[g].frontier || (isCareer(s) && tier(s) >= 1);
+export const tier = (s: State) => repTier(s.rep ?? 0);
 const perPort = (f: () => Stock) => Object.fromEntries(PORTS.map(p => [p.id, f()])) as Record<PortId, Stock>;
 
 // ---------- Setup ----------
@@ -110,15 +137,16 @@ export function newGame(mode: ModeId, seed = (Math.random() * 2 ** 31) | 0): Sta
     events: [], nextEventId: 1, seen: {}, travel: null, encounter: null, over: false,
     stats: { trips: 0, sold: 0, profit: 0, piratesBeaten: 0, bestSale: 0 },
   };
-  for (const p of PORTS) for (const g of GOOD_IDS) {
-    s.jitter[p.id][g] = 0.9 + rand(s) * 0.2;
-    s.drift[p.id][g] = gauss(s) * 0.04;
+  if (mode === 'career') Object.assign(s, { rep: 0, ship: 0, fleet: [], goals: [], lastSeen: Date.now(), haulLog: 0 });
+  for (const p of worldPorts(s)) for (const g of worldGoods(s)) {
+    s.jitter[p.id][g.id] = 0.9 + rand(s) * 0.2;
+    s.drift[p.id][g.id] = gauss(s) * 0.04;
   }
-  for (const p of PORTS) for (const g of GOOD_IDS) s.prevRef[p.id][g] = refPrice(s, p.id, g);
+  for (const p of worldPorts(s)) for (const g of worldGoods(s)) s.prevRef[p.id][g.id] = refPrice(s, p.id, g.id);
   // Start with one rumour so the news feed has something to say on day 1.
   spawnEvent(s, 1);
   // Day-one price board: you start knowing every market, and it goes stale as days pass.
-  for (const p of PORTS) record(s, p.id);
+  for (const p of worldPorts(s)) record(s, p.id);
   s.history = [START_CASH - START_DEBT];
   s.visited = ['nova'];
   ensureOffers(s);
@@ -130,11 +158,17 @@ export function migrate(s: State): State {
   queueMicrotask(() => { if (!s.travel && !s.over && !s.offers?.[s.port]) ensureOffers(s); });
   s.history ??= [];
   s.visited ??= [s.port];
-  for (const p of PORTS) {
+  // v2.0 added goods: every stock gets the new keys (at zero)
+  const fill = (x: Stock | undefined) => { if (x) for (const g of GOOD_IDS) x[g] ??= 0; };
+  fill(s.cargo); fill(s.paid);
+  for (const w of Object.values(s.warehouses)) fill(w);
+  for (const k of ['jitter', 'drift', 'pressure', 'prevRef'] as const) for (const p of Object.values(s[k])) fill(p);
+  for (const seen of Object.values(s.seen)) { fill(seen?.buy); fill(seen?.sell); }
+  for (const p of worldPorts(s)) {
     if (s.jitter[p.id]) continue;
     s.jitter[p.id] = emptyStock(); s.drift[p.id] = emptyStock(); s.pressure[p.id] = emptyStock(); s.prevRef[p.id] = emptyStock();
-    for (const g of GOOD_IDS) { s.jitter[p.id][g] = 0.9 + rand(s) * 0.2; s.drift[p.id][g] = gauss(s) * 0.04; }
-    for (const g of GOOD_IDS) s.prevRef[p.id][g] = refPrice(s, p.id, g);
+    for (const g of worldGoods(s)) { s.jitter[p.id][g.id] = 0.9 + rand(s) * 0.2; s.drift[p.id][g.id] = gauss(s) * 0.04; }
+    for (const g of worldGoods(s)) s.prevRef[p.id][g.id] = refPrice(s, p.id, g.id);
     record(s, p.id);
   }
   return s;
@@ -143,7 +177,12 @@ export function migrate(s: State): State {
 // ---------- Prices ----------
 export function eventMult(s: State, port: PortId, g: GoodId, day = s.day): number {
   let m = 1;
-  for (const e of s.events) if (e.good === g && (e.port === null || e.port === port) && day >= e.start && day <= e.end) m *= e.mult;
+  for (const e of s.events) {
+    if (day < e.start || day > e.end) continue;
+    if (e.good === g && (e.port === null || e.port === port)) m *= e.mult;
+    // a blockaded port cannot ship out what it makes, so it is scarce everywhere else
+    else if (e.kind === 'blockade' && e.port !== port && PORT[e.port!].mult[g] < 0.7) m *= e.mult;
+  }
   return m;
 }
 /** The market price before your own buying and selling pushes it around. */
@@ -153,8 +192,10 @@ export function refPrice(s: State, port: PortId, g: GoodId): number {
 /** A sold-out market will not sell you that good today; a market with no buyers will not buy it. */
 export const activeEvent = (s: State, port: PortId, g: GoodId, kind: GameEvent['kind'], day = s.day) =>
   s.events.find(e => e.kind === kind && e.good === g && e.port === port && day >= e.start && day <= e.end);
-export const canBuyHere = (s: State, g: GoodId, port: PortId = s.port) => !activeEvent(s, port, g, 'soldout');
-export const canSellHere = (s: State, g: GoodId, port: PortId = s.port) => !activeEvent(s, port, g, 'nobuy');
+export const canBuyHere = (s: State, g: GoodId, port: PortId = s.port) => tradable(s, g) && !activeEvent(s, port, g, 'soldout');
+export const canSellHere = (s: State, g: GoodId, port: PortId = s.port) => tradable(s, g) && !activeEvent(s, port, g, 'nobuy');
+/** Career: a blockaded port cannot be reached until the blockade lifts. */
+export const blockade = (s: State, port: PortId, day = s.day) => s.events.find(e => e.kind === 'blockade' && e.port === port && day >= e.start && day <= e.end);
 /** How much your own trading moves a price: gentle, so a normal order barely changes it. */
 export const IMPACT = 0.1, DEPTH_MULT = 2;
 const unit = (s: State, port: PortId, g: GoodId, pressure: number) => refPrice(s, port, g) * Math.exp(IMPACT * pressure);
@@ -178,7 +219,10 @@ export function quoteSell(s: State, g: GoodId, n: number, port: PortId = s.port)
   return total;
 }
 
-export const holdCap = (s: State) => HOLD_LEVELS[s.hold];
+export const holdCap = (s: State) => isCareer(s) ? SHIPS[s.ship ?? 0].hold : HOLD_LEVELS[s.hold];
+/** Engine and shield tiers, counting a Career hull's own speed and armor. */
+export const engineLvl = (s: State) => Math.max(0, Math.min(3, s.engine + (isCareer(s) ? SHIPS[s.ship ?? 0].speed : 0)));
+export const shieldLvl = (s: State) => s.shields + (isCareer(s) ? SHIPS[s.ship ?? 0].armor : 0);
 export const freighterCap = (s: State) => FREIGHTERS[s.freighter ?? 0].cap;
 export const isBulk = (g: GoodId) => !!GOOD[g].bulk;
 /** Crates riding in the freighter (food and ice only, as many as fit). */
@@ -224,6 +268,7 @@ export function sell(s: State, g: GoodId, n: number): number {
   s.stats.profit += profit;
   s.stats.sold += n;
   s.stats.bestSale = Math.max(s.stats.bestSale, profit);
+  if (profit > 0) gainRep(s, Math.min(6, 1 + Math.floor(Math.log10(Math.max(1, profit / 5000))))); // bigger deals, bigger name
   s.cargo[g] -= n;
   if (s.cargo[g] === 0) s.paid[g] = 0;
   s.pressure[s.port][g] = Math.max(-3, s.pressure[s.port][g] - n * step(g));
@@ -257,6 +302,10 @@ const SHORT_TEXT: Record<GoodId, string> = {
   maps: 'Explorers at {p} are buying up every Star Map in sight.',
   cores: 'The big power plant at {p} went dark. They need Fusion Cores now!',
   relics: 'A space museum is opening at {p}. Collectors want Alien Relics!',
+  tea: 'A tea ceremony craze at {p}! Plasma Tea is in demand.',
+  silk: 'Fashion week at {p}! Star Silk is selling for a fortune.',
+  chips: 'The computers at {p} melted. They need Quantum Chips!',
+  pearls: 'A royal crown at {p} needs Void Pearls. Collectors are paying anything.',
 };
 const GLUT_TEXT: Record<GoodId, string> = {
   gum: 'A gum factory exploded at {p} (nobody hurt, very sticky). Meteor Gum is dirt cheap.',
@@ -268,6 +317,10 @@ const GLUT_TEXT: Record<GoodId, string> = {
   maps: 'A map maker at {p} printed a million Star Maps by mistake. Cheap maps!',
   cores: 'The forges at {p} made too many Fusion Cores. Cheap power for everyone!',
   relics: 'Diggers at {p} found a whole buried alien city. Relics are cheap there!',
+  tea: '{p} brewed way too much Plasma Tea. Cheap tea for all!',
+  silk: 'The silk spiders at {p} had a busy month. Star Silk is cheap.',
+  chips: 'A chip printer at {p} got stuck on repeat. Quantum Chips are cheap!',
+  pearls: 'Divers at {p} found a giant pearl bed. Void Pearls are cheap there.',
 };
 const BOOM_TEXT: Record<GoodId, string> = {
   gum: 'Meteor Gum is the hottest snack in the galaxy right now!',
@@ -279,6 +332,10 @@ const BOOM_TEXT: Record<GoodId, string> = {
   maps: 'Treasure hunt season! Star Maps are worth more everywhere.',
   cores: 'Everyone is building hover-cars. Fusion Cores are up galaxy-wide!',
   relics: 'A hit movie about alien explorers! Alien Relics are worth more everywhere.',
+  tea: 'Plasma Tea is the galaxy\'s new favourite drink!',
+  silk: 'Everyone wants Star Silk scarves. Prices up everywhere!',
+  chips: 'A new robot brain needs Quantum Chips. Prices up galaxy-wide!',
+  pearls: 'Void Pearls are the must-have jewel this season!',
 };
 const BUST_TEXT: Record<GoodId, string> = {
   gum: 'Scientists say Meteor Gum makes your teeth glow. Gum prices drop everywhere.',
@@ -290,6 +347,10 @@ const BUST_TEXT: Record<GoodId, string> = {
   maps: 'A free map app came out. Star Map prices drop everywhere.',
   cores: 'Solar sails are in fashion. Fusion Core prices dip everywhere.',
   relics: 'Experts say lots of relics are fakes. Relic prices wobble down.',
+  tea: 'Doctors say too much Plasma Tea makes you glow. Tea prices dip.',
+  silk: 'Synthetic silk floods the market. Star Silk prices drop.',
+  chips: 'Quantum Chips got cheaper to make. Prices fall everywhere.',
+  pearls: 'Fake Void Pearls are everywhere. Pearl prices wobble down.',
 };
 
 const SOLDOUT_TEXT = [
@@ -305,6 +366,10 @@ const RAID_TEXT = [
   'Pirate sightings around {p}! Space lanes there are dangerous.',
   'Captain Crumbbeard was spotted near {p}. Guard your cargo!',
 ];
+const BLOCKADE_TEXT = [
+  'Blockade! A pirate armada has sealed off {p}. No ships in or out, and what it makes is scarce everywhere.',
+  'The Guild of Grumpy Tollkeepers has blockaded {p}. Nobody can dock there for a few days.',
+];
 const CALM_TEXT = [
   'Space Patrol is guarding the lanes around {p}. Safe travels!',
   'A shiny new patrol fleet arrived at {p}. Pirates are hiding.',
@@ -314,16 +379,18 @@ export function spawnEvent(s: State, minLead = 0) {
   const active = s.events.filter(e => e.end >= s.day);
   if (active.length >= 4) return;
   const roll = rand(s);
-  const kind: GameEvent['kind'] = roll < 0.26 ? 'shortage' : roll < 0.46 ? 'glut' : roll < 0.57 ? 'boom' : roll < 0.65 ? 'bust' : roll < 0.75 ? 'soldout' : roll < 0.84 ? 'nobuy' : roll < 0.94 ? 'raid' : 'calm';
-  const lane = kind === 'raid' || kind === 'calm';
-  const good = lane ? null : pick(s, GOODS).id;
-  const port = kind === 'boom' || kind === 'bust' ? null : pick(s, lane ? PORTS.filter(p => p.id !== 'rust') : PORTS).id;
+  const kind: GameEvent['kind'] = isCareer(s) && tier(s) >= 1 && rand(s) < 0.1 ? 'blockade' : roll < 0.26 ? 'shortage' : roll < 0.46 ? 'glut' : roll < 0.57 ? 'boom' : roll < 0.65 ? 'bust' : roll < 0.75 ? 'soldout' : roll < 0.84 ? 'nobuy' : roll < 0.94 ? 'raid' : 'calm';
+  const lane = kind === 'raid' || kind === 'calm' || kind === 'blockade';
+  const good = lane ? null : pick(s, tradeGoods(s)).id;
+  const ports = openPorts(s);
+  const port = kind === 'boom' || kind === 'bust' ? null : pick(s, kind === 'blockade' ? ports.filter(p => p.id !== 'nova' && p.id !== s.port) : lane ? ports.filter(p => p.id !== 'rust') : ports).id;
+  if (kind === 'blockade' && active.some(e => e.kind === 'blockade')) return;
   if (active.some(e => e.good === good && e.port === port)) return;
-  const mult = kind === 'soldout' ? 1.4 + rand(s) * 0.2 : kind === 'nobuy' ? 0.6 + rand(s) * 0.1 : kind === 'shortage' ? 1.5 + rand(s) * 0.3 : kind === 'glut' ? 0.58 + rand(s) * 0.12 : kind === 'boom' ? 1.25 + rand(s) * 0.15 : kind === 'bust' ? 0.74 + rand(s) * 0.08 : 1;
+  const mult = kind === 'blockade' ? 1.35 : kind === 'soldout' ? 1.4 + rand(s) * 0.2 : kind === 'nobuy' ? 0.6 + rand(s) * 0.1 : kind === 'shortage' ? 1.5 + rand(s) * 0.3 : kind === 'glut' ? 0.58 + rand(s) * 0.12 : kind === 'boom' ? 1.25 + rand(s) * 0.15 : kind === 'bust' ? 0.74 + rand(s) * 0.08 : 1;
   const start = s.day + randInt(s, minLead, 2);
   const end = start + randInt(s, 2, 4);
   const tpl = lane
-    ? pick(s, kind === 'raid' ? RAID_TEXT : CALM_TEXT)
+    ? pick(s, kind === 'raid' ? RAID_TEXT : kind === 'blockade' ? BLOCKADE_TEXT : CALM_TEXT)
     : kind === 'soldout' || kind === 'nobuy' ? pick(s, kind === 'soldout' ? SOLDOUT_TEXT : NOBUY_TEXT)
     : { shortage: SHORT_TEXT, glut: GLUT_TEXT, boom: BOOM_TEXT, bust: BUST_TEXT }[kind as 'shortage'][good!];
   const text = tpl.replace('{p}', port ? PORT[port].name : '').replace('{g}', good ? GOOD[good].name : '');
@@ -335,6 +402,7 @@ export function eventEffect(e: GameEvent): string {
   const where = e.port ? PORT[e.port].name : 'every port';
   if (e.kind === 'raid') return `☠️ More pirates on trips to or from ${where}`;
   if (e.kind === 'calm') return `🛡️ No pirates around ${where}`;
+  if (e.kind === 'blockade') { const made = GOODS.filter(g => PORT[e.port!].mult[g.id] < 0.7).map(g => g.emoji).join(''); return `🚫 Can't fly to ${where} · its ${made} +${Math.round((e.mult - 1) * 100)}% elsewhere`; }
   const g = GOOD[e.good!], pct = Math.round((e.mult - 1) * 100);
   const move = `${pct > 0 ? '+' : '−'}${Math.abs(pct)}%`;
   if (e.kind === 'soldout') return `${g.emoji} ${g.name} at ${where}: can't buy · sells ${move}`;
@@ -353,16 +421,18 @@ export function news(s: State): NewsItem[] {
 
 // ---------- Time ----------
 export function advanceDay(s: State) {
-  for (const p of PORTS) for (const g of GOOD_IDS) s.prevRef[p.id][g] = refPrice(s, p.id, g);
+  for (const p of worldPorts(s)) for (const g of worldGoods(s)) s.prevRef[p.id][g.id] = refPrice(s, p.id, g.id);
   s.day++;
-  if (s.debt > 0) s.debt = Math.ceil(s.debt * (1 + INTEREST));
+  // A Career has no last day, so Bort caps the daily interest (a runaway loan would never be paid back)
+  if (s.debt > 0) s.debt += isCareer(s) ? Math.min(CAREER_INTEREST_CAP, Math.ceil(s.debt * INTEREST)) : Math.ceil(s.debt * INTEREST);
   payFreighter(s);
-  for (const p of PORTS) for (const g of GOOD_IDS) {
+  for (const p of worldPorts(s)) for (const { id: g } of worldGoods(s)) {
     s.pressure[p.id][g] *= 0.55;
     if (Math.abs(s.pressure[p.id][g]) < 0.01) s.pressure[p.id][g] = 0;
     s.drift[p.id][g] = s.drift[p.id][g] * 0.8 + gauss(s) * p.volatility * 0.45;
     s.drift[p.id][g] = Math.max(-0.2, Math.min(0.2, s.drift[p.id][g]));
   }
+  if (isCareer(s)) s.haulLog = runFleet(s, 1);
   if (rand(s) < 0.5) spawnEvent(s, 1);
   if (rand(s) < 0.2) spawnEvent(s, 0);
   s.events = s.events.filter(e => e.end >= s.day - 1);
@@ -380,10 +450,10 @@ export function distance(a: PortId, b: PortId) {
 export const baseDays = (from: PortId, to: PortId) => Math.max(1, Math.round(distance(from, to) / 20));
 export function travelDays(s: State, to: PortId, from: PortId = s.port): number {
   if (to === from) return 0;
-  return ENGINE_DAYS[s.engine][Math.min(5, baseDays(from, to)) - 1];
+  return ENGINE_DAYS[engineLvl(s)][Math.min(5, baseDays(from, to)) - 1];
 }
 export function canTravel(s: State, to: PortId) {
-  return !s.over && !s.travel && to !== s.port && travelDays(s, to) <= daysLeft(s);
+  return !s.over && !s.travel && to !== s.port && travelDays(s, to) <= daysLeft(s) && isOpen(s, to) && !blockade(s, to);
 }
 /** Chance (0..1) that something happens on the way. */
 /** Base pirate danger near a port, plus raids, minus patrols. */
@@ -409,7 +479,7 @@ export function dangerLabel(s: State, to: PortId): 'Low' | 'Medium' | 'High' {
 export function tripCosts(s: State, to: PortId) {
   const days = travelDays(s, to);
   const fee = FREIGHTERS[s.freighter ?? 0].perDay * days;
-  const interest = Math.round(s.debt * (Math.pow(1 + INTEREST, days) - 1));
+  const interest = isCareer(s) ? Math.min(CAREER_INTEREST_CAP * days, Math.round(s.debt * (Math.pow(1 + INTEREST, days) - 1))) : Math.round(s.debt * (Math.pow(1 + INTEREST, days) - 1));
   return { days, fee, interest };
 }
 
@@ -453,7 +523,7 @@ function rollEncounter(s: State, to: PortId): Encounter | null {
     const qty = Math.min(holdFree(s, g), randInt(s, 3, 10) * (g === 'crystal' ? 1 : g === 'parts' ? 2 : 4));
     return { kind: 'crate', good: g, qty: Math.max(0, Math.round(qty / (g === 'crystal' ? 3 : 1))), cash: randInt(s, 60, 220) * MONEY };
   }
-  const g = pick(s, GOODS).id;
+  const g = pick(s, tradeGoods(s)).id;
   const price = Math.max(1, Math.round(GOOD[g].base * (0.5 + rand(s) * 0.15)));
   const qty = Math.max(1, Math.round(randInt(s, 4, 12) * (900 / Math.max(900, GOOD[g].base)) * 3));
   return { kind: 'trader', good: g, qty: Math.min(qty, 40), price };
@@ -516,12 +586,12 @@ export function encounterChoices(s: State): Choice[] {
   }
 }
 
-export const fleeOdds = (s: State, str: number) => clamp(0.32 + 0.17 * s.engine + 0.2 * level(s, 'afterburner') - 0.06 * (str - 1), 0.1, 0.92);
-export const fightOdds = (s: State, str: number) => clamp(0.27 + 0.2 * s.shields + 0.22 * level(s, 'turret') - 0.07 * (str - 1), 0.15, 0.92);
-export const boardOdds = (s: State) => clamp(0.6 + 0.08 * s.shields + 0.15 * level(s, 'scanner'), 0.1, 0.92);
-export const rockOdds = (s: State) => clamp(0.45 + 0.13 * s.engine + 0.18 * level(s, 'afterburner'), 0.1, 0.95);
+export const fleeOdds = (s: State, str: number) => clamp(0.32 + 0.17 * engineLvl(s) + 0.2 * level(s, 'afterburner') - 0.06 * (str - 1), 0.1, 0.92);
+export const fightOdds = (s: State, str: number) => clamp(0.27 + 0.2 * shieldLvl(s) + 0.22 * level(s, 'turret') - 0.07 * (str - 1), 0.15, 0.92);
+export const boardOdds = (s: State) => clamp(0.6 + 0.08 * shieldLvl(s) + 0.15 * level(s, 'scanner'), 0.1, 0.92);
+export const rockOdds = (s: State) => clamp(0.45 + 0.13 * engineLvl(s) + 0.18 * level(s, 'afterburner'), 0.1, 0.95);
 const rockLoss = (s: State) => totalCargo(s) ? 0.2 : 0;
-export const stormLoss = (s: State) => Math.max(0.03, 0.28 - 0.08 * s.shields);
+export const stormLoss = (s: State) => Math.max(0.03, 0.28 - 0.08 * shieldLvl(s));
 const payCash = (s: State) => Math.max(50 * MONEY, Math.round(s.cash * 0.12));
 function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b, v)); }
 
@@ -578,6 +648,7 @@ export function resolveEncounter(s: State, choice: string): Outcome {
           const loot = Math.round(purse(s, 150, 420) * (0.8 + e.strength * 0.25));
           s.cash += loot;
           s.stats.piratesBeaten++;
+          gainRep(s, 3);
           out = { good: true, title: 'Victory!', text: `The pirates flee and drop ${num(loot)} credits of loot.` };
         } else {
           const lost = loseCargo(s, 0.35);
@@ -648,6 +719,7 @@ export function resolveEncounter(s: State, choice: string): Outcome {
         if (s.travel) s.travel.days++;
         s.cash += e.reward;
         s.stats.helped = (s.stats.helped ?? 0) + 1;
+        gainRep(s, 5);
         out = { good: true, title: 'Hero of the lanes!', text: `You tow the stranded space taxi home. The grateful passengers pay you ${num(e.reward)} credits.` };
       } else out = { good: true, title: 'Flying on', text: 'You hope somebody else picks them up.' };
       break;
@@ -702,6 +774,9 @@ export function wait(s: State): boolean {
 
 // ---------- Delivery contracts ----------
 export const MAX_CONTRACTS = 4;
+export const CAREER_INTEREST_CAP = 2000;
+/** A Career captain with a name can carry more jobs: one more slot every two reputation tiers. */
+export const maxContracts = (s: State) => MAX_CONTRACTS + (isCareer(s) ? Math.floor(tier(s) / 2) : 0);
 
 /** Each port posts up to three fresh jobs a day. Generated on arrival and after waiting, from the run's seeded RNG. */
 export function ensureOffers(s: State) {
@@ -713,8 +788,8 @@ export function ensureOffers(s: State) {
   // bigger than your own hold (that's what a hired freighter is for).
   const worth = Math.max(0, score(s).total);
   for (let tries = 0; tries < 12 && list.length < 3; tries++) {
-    const to = pick(s, PORTS.filter(p => p.id !== s.port)).id;
-    const g = pick(s, GOODS).id;
+    const to = pick(s, openPorts(s).filter(p => p.id !== s.port)).id;
+    const g = pick(s, tradeGoods(s)).id;
     const days = travelDays(s, to);
     const due = s.day + days * 2 + 2;
     if (due > s.maxDays || list.some(c => c.to === to && c.good === g)) continue;
@@ -724,7 +799,7 @@ export function ensureOffers(s: State) {
     if (qty * GOOD[g].base > Math.max(worth, 15000) * 3) continue; // no relic jobs for a brand-new captain
     // Paid like selling at a port that really wants it (or better, if this one does), plus a bit for the trip.
     const value = GOOD[g].base * Math.max(PORT[to].mult[g], 1.3) * qty;
-    const reward = Math.round((value * 1.15 + 120 * MONEY * days) / 100) * 100;
+    const reward = Math.round((value * 1.15 * (1 + 0.08 * tier(s)) + 120 * MONEY * days) / 100) * 100; // a good name gets better pay
     list.push({ id: (s.nextContractId = (s.nextContractId ?? 1) + 1), good: g, qty, from: s.port, to, reward, due });
   }
   s.offers[s.port] = { day: s.day, list };
@@ -735,7 +810,7 @@ export const offersHere = (s: State) => {
 };
 export function acceptContract(s: State, id: number): boolean {
   const list = offersHere(s), c = list.find(x => x.id === id);
-  if (!c || (s.contracts?.length ?? 0) >= MAX_CONTRACTS || s.travel || s.over) return false;
+  if (!c || (s.contracts?.length ?? 0) >= maxContracts(s) || s.travel || s.over) return false;
   (s.contracts ??= []).push(c);
   list.splice(list.indexOf(c), 1);
   return true;
@@ -752,10 +827,12 @@ export function deliver(s: State, id: number): number {
   if (!s.cargo[c.good]) s.paid[c.good] = 0;
   s.cash += c.reward;
   s.stats.delivered = (s.stats.delivered ?? 0) + 1;
+  gainRep(s, 6 + 2 * tier(s));
   s.contracts = s.contracts!.filter(x => x !== c);
   return c.reward;
 }
 export function abandonContract(s: State, id: number) {
+  if (s.contracts?.some(x => x.id === id)) gainRep(s, -2);
   s.contracts = (s.contracts ?? []).filter(x => x.id !== id);
 }
 function expireContracts(s: State) {
@@ -763,6 +840,7 @@ function expireContracts(s: State) {
   const late = s.contracts.filter(c => s.day > c.due);
   if (!late.length) return;
   s.contracts = s.contracts.filter(c => s.day <= c.due);
+  gainRep(s, -4 * late.length);
   (s.expired ??= []).push(...late.map(c => `${c.qty} ${GOOD[c.good].name} to ${PORT[c.to].name}`));
 }
 
@@ -824,14 +902,14 @@ export function knownPrices(s: State, port: PortId): Seen {
 /** Trade Computer: the best single haul to each port, using known prices. */
 export function bestTrades(s: State): Partial<Record<PortId, { good: GoodId | null; profit: number }>> {
   const out: Partial<Record<PortId, { good: GoodId | null; profit: number }>> = {};
-  for (const p of PORTS) {
-    if (p.id === s.port) continue;
+  for (const p of openPorts(s)) {
+    if (p.id === s.port || blockade(s, p.id)) continue;
     // Selling what you already carry there, compared with selling it here.
     let carry = 0;
     const day = s.day + travelDays(s, p.id), f = (g: GoodId) => forecastRatio(s, p.id, g, day);
-    for (const g of GOOD_IDS) if (s.cargo[g]) carry += quoteSell(s, g, s.cargo[g], p.id) * f(g) - quoteSell(s, g, s.cargo[g]);
+    for (const g of GOOD_IDS) if (s.cargo[g] && canSellHere(s, g, p.id)) carry += quoteSell(s, g, s.cargo[g], p.id) * f(g) - quoteSell(s, g, s.cargo[g]);
     let best: { good: GoodId | null; profit: number } = { good: null, profit: Math.round(carry) };
-    for (const g of GOOD_IDS) {
+    for (const { id: g } of tradeGoods(s)) {
       const n = maxBuy(s, g);
       if (!n) continue;
       const gain = Math.round(carry + quoteSell(s, g, n, p.id) * f(g) - quoteBuy(s, g, n));
@@ -844,7 +922,7 @@ export function bestTrades(s: State): Partial<Record<PortId, { good: GoodId | nu
 
 export function upgrade(s: State, u: UpgradeId): boolean {
   const c = upgradeCost(s, u);
-  if (c === null || c > s.cash || !PORT[s.port].shipyard || s.travel || upgradeLocked(s, u)) return false;
+  if (c === null || c > s.cash || !PORT[s.port].shipyard || s.travel || upgradeLocked(s, u) || (u === 'hold' && isCareer(s))) return false;
   s.cash -= c;
   s[u] = level(s, u) + 1;
   return true;
@@ -878,14 +956,15 @@ export function repay(s: State, amt: number): boolean {
 /** No credits to buy even the cheapest good, nothing in the hold, nothing stored. */
 export function isBroke(s: State): boolean {
   if (s.travel || s.over || totalCargo(s) > 0) return false;
-  for (const p of PORTS) if (warehouseUsed(s, p.id) > 0) return false;
-  const cheapest = Math.min(...GOOD_IDS.map(g => buyPrice(s, g)));
+  for (const p of worldPorts(s)) if (warehouseUsed(s, p.id) > 0) return false;
+  const cheapest = Math.min(...tradeGoods(s).map(g => buyPrice(s, g.id)));
   return s.cash < cheapest && (borrowLimit(s) < cheapest || !PORT[s.port].bank);
 }
-/** One emergency tow per run: 5,000 credits, added to your debt. */
+/** One emergency tow per run (in a Career, one every 30 days): 5,000 credits, added to your debt. */
+export const canRescue = (s: State) => !s.rescued || (isCareer(s) && s.day - (s.rescuedDay ?? 0) >= 30);
 export function rescue(s: State): boolean {
-  if (s.rescued || !isBroke(s)) return false;
-  s.rescued = true; s.cash += 500 * MONEY; s.debt += 500 * MONEY;
+  if (!canRescue(s) || !isBroke(s)) return false;
+  s.rescued = true; s.rescuedDay = s.day; s.cash += 500 * MONEY; s.debt += 500 * MONEY;
   return true;
 }
 
@@ -922,7 +1001,7 @@ export interface Score { cash: number; cargo: number; stored: number; debt: numb
 export function score(s: State): Score {
   const cargo = cargoValue(s);
   let stored = 0;
-  for (const p of PORTS) {
+  for (const p of worldPorts(s)) {
     const w = s.warehouses[p.id];
     if (w) for (const g of GOOD_IDS) stored += quoteSell(s, g, w[g], p.id);
   }
@@ -934,7 +1013,7 @@ export function badges(s: State): Badge[] {
   const total = (['hold', 'engine', 'shields', 'scanner', 'decoys', 'turret', 'afterburner', 'computer'] as UpgradeId[]).reduce((a, u) => a + lv(u), 0);
   return [
     { id: 'debt', icon: '🎖️', name: 'Debt Free', desc: 'Finish with no debt', got: s.debt === 0 },
-    { id: 'explorer', icon: '🧭', name: 'Explorer', desc: `Dock at all ${PORTS.length} ports`, got: (s.visited?.length ?? 0) >= PORTS.length },
+    { id: 'explorer', icon: '🧭', name: 'Explorer', desc: `Dock at all ${worldPorts(s).length} ports`, got: (s.visited?.length ?? 0) >= worldPorts(s).length },
     { id: 'hunter', icon: '☠️', name: 'Pirate Hunter', desc: 'Beat 2 pirate ships', got: s.stats.piratesBeaten >= 2 },
     { id: 'hero', icon: '🦸', name: 'Lane Hero', desc: 'Answer a distress call', got: (s.stats.helped ?? 0) >= 1 },
     { id: 'salvage', icon: '🛸', name: 'Salvager', desc: 'Loot a derelict ship', got: (s.stats.salvaged ?? 0) >= 1 },
@@ -949,4 +1028,163 @@ export function finish(s: State): Score {
   const sc = score(s);
   s.over = true;
   return sc;
+}
+
+// ---------- Career: reputation ----------
+export function gainRep(s: State, n: number) {
+  if (!isCareer(s)) return;
+  const was = tier(s);
+  s.rep = Math.max(0, (s.rep ?? 0) + n);
+  const now = tier(s);
+  if (now > was) {
+    (s.notes ??= []).push(`⭐ Your reputation is now ${REP_TIERS[now].name}! ${unlockText(now)}`);
+    // the frontier markets come alive: fill today's board
+    for (const p of PORTS) if (p.frontier === now) record(s, p.id);
+  }
+}
+/** What a reputation tier opens, in a few words. */
+export function unlockText(t: number): string {
+  const bits: string[] = [];
+  for (const p of PORTS) if (p.frontier === t) bits.push(`${p.name} is open`);
+  if (t === 1) bits.push('frontier goods on sale');
+  for (const sh of SHIPS) if (sh.rep === t && sh.cost) bits.push(`the ${sh.name} for sale`);
+  bits.push(`${fleetMax(t)} hauler${fleetMax(t) > 1 ? 's' : ''} allowed`);
+  if (t % 2 === 0) bits.push(`${MAX_CONTRACTS + t / 2} contract slots`);
+  return bits.join(' · ') + '.';
+}
+export const repProgress = (s: State) => {
+  const t = tier(s), lo = REP_TIERS[t].min, hi = REP_TIERS[t + 1]?.min;
+  return { tier: t, name: REP_TIERS[t].name, next: hi ? REP_TIERS[t + 1].name : null, pct: hi ? (s.rep! - lo) / (hi - lo) : 1, toGo: hi ? hi - s.rep! : 0 };
+};
+
+// ---------- Career: ship classes ----------
+/** Trade in your hull for half what it cost. */
+export const tradeIn = (s: State) => Math.round(SHIPS[s.ship ?? 0].cost / 2);
+export function shipPrice(s: State, i: number) { return SHIPS[i].cost - tradeIn(s); }
+export function canBuyShip(s: State, i: number): string | null {
+  const sh = SHIPS[i];
+  if (!isCareer(s) || i === (s.ship ?? 0)) return 'You fly this one.';
+  if (tier(s) < sh.rep) return `Needs ${REP_TIERS[sh.rep].name} reputation`;
+  if (!PORT[s.port].shipyard) return 'Needs a shipyard';
+  if (shipPrice(s, i) > s.cash) return 'Not enough credits';
+  if (holdUsed(s) > sh.hold) return 'Your cargo would not fit';
+  return null;
+}
+export function buyShip(s: State, i: number): boolean {
+  if (canBuyShip(s, i) || s.travel) return false;
+  s.cash -= shipPrice(s, i);
+  s.ship = i;
+  return true;
+}
+
+// ---------- Career: haulers ----------
+export const fleetMax = (t: number) => Math.min(8, 1 + t);
+/** A hauler buys at one port and sells at another, round and round. What one round trip earns, per day. */
+export function routeDaily(s: State, type: number, from: PortId, to: PortId, g: GoodId): number {
+  const h = HAULERS[type];
+  if (blockade(s, from) || blockade(s, to) || !tradable(s, g) || !isBulk(g)) return -h.wage;
+  const buyU = refPrice(s, from, g) * 1.04, sellU = refPrice(s, to, g) * 0.94;
+  const days = 2 * baseDays(from, to); // haulers fly standard engines, there and back
+  return Math.round((sellU - buyU) * h.cap * 0.85 / days  - h.wage);
+}
+/** The best routes for a hauler of this type, from the ports and goods you know. */
+export function bestRoutes(s: State, type: number, n = 5) {
+  const out: { from: PortId; to: PortId; good: GoodId; daily: number }[] = [];
+  const ports = openPorts(s);
+  for (const a of ports) for (const b of ports) if (a !== b) for (const g of tradeGoods(s)) if (g.bulk) {
+    const daily = routeDaily(s, type, a.id, b.id, g.id);
+    if (daily > 0) out.push({ from: a.id, to: b.id, good: g.id, daily });
+  }
+  return out.sort((x, y) => y.daily - x.daily).slice(0, n);
+}
+export const haulerCost = (type: number) => HAULERS[type].cost;
+export function canHire(s: State, type: number): string | null {
+  if (!isCareer(s)) return 'Career only';
+  if ((s.fleet?.length ?? 0) >= fleetMax(tier(s))) return `Your reputation allows ${fleetMax(tier(s))} hauler${fleetMax(tier(s)) > 1 ? 's' : ''}`;
+  if (type >= 1 && tier(s) < type * 2) return `Needs ${REP_TIERS[type * 2].name} reputation`;
+  if (!PORT[s.port].bank) return 'Hire haulers at a port with a bank';
+  if (HAULERS[type].cost > s.cash) return 'Not enough credits';
+  return null;
+}
+export function hireHauler(s: State, type: number, route: { from: PortId; to: PortId; good: GoodId }): boolean {
+  if (canHire(s, type) || s.travel) return false;
+  s.cash -= HAULERS[type].cost;
+  (s.fleet ??= []).push({ id: (s.nextContractId = (s.nextContractId ?? 1) + 1), type, ...route, earned: 0 });
+  return true;
+}
+export function setRoute(s: State, id: number, route: { from: PortId; to: PortId; good: GoodId }): boolean {
+  const h = s.fleet?.find(x => x.id === id);
+  if (!h || !isOpen(s, route.from) || !isOpen(s, route.to) || route.from === route.to) return false;
+  Object.assign(h, route);
+  return true;
+}
+export function sellHauler(s: State, id: number): boolean {
+  const h = s.fleet?.find(x => x.id === id);
+  if (!h || s.travel) return false;
+  s.cash += Math.round(HAULERS[h.type].cost / 2);
+  s.fleet = s.fleet!.filter(x => x !== h);
+  return true;
+}
+/** Pay out `days` of hauling at today's prices. Losses (blockades, a bad route) come out of cash, then the loan. */
+export function runFleet(s: State, days: number): number {
+  let total = 0;
+  for (const h of s.fleet ?? []) {
+    const d = routeDaily(s, h.type, h.from, h.to, h.good) * days;
+    h.earned += d; total += d;
+  }
+  s.cash += total;
+  if (s.cash < 0) { s.debt -= s.cash; s.cash = 0; }
+  return total;
+}
+/** Back after a while away: each real hour counts as a day of hauling, up to a cap. Game days do not pass. */
+export function offlineHaul(s: State, now = Date.now()): { hours: number; days: number; earned: number } | null {
+  if (!isCareer(s) || !s.lastSeen) { s.lastSeen = now; return null; }
+  const hours = Math.floor((now - s.lastSeen) / 3.6e6);
+  if (hours < 1 || !s.fleet?.length) { if (hours >= 1) s.lastSeen = now; return null; }
+  const days = Math.min(OFFLINE_CAP_HOURS, hours);
+  s.lastSeen = now;
+  return { hours, days, earned: runFleet(s, days) };
+}
+
+// ---------- Career: goals ----------
+export interface Goal { id: string; name: string; text: string; check: (s: State) => boolean }
+const worthOf = (s: State) => score(s).total;
+export const GOALS_CAREER: Goal[] = [
+  { id: 'first', name: 'First Profit', text: 'Sell something for more than you paid', check: s => s.stats.profit > 0 },
+  { id: 'w100k', name: 'Six Figures', text: 'Be worth 100,000', check: s => worthOf(s) >= 1e5 },
+  { id: 'known', name: 'A Name in Port', text: 'Reach Known reputation', check: s => tier(s) >= 1 },
+  { id: 'ember', name: 'Through the Gate', text: 'Dock at Ember Gate', check: s => !!s.visited?.includes('ember') },
+  { id: 'courier', name: 'New Wings', text: 'Buy a new ship class', check: s => (s.ship ?? 0) >= 1 },
+  { id: 'hauler1', name: 'Hired Help', text: 'Hire your first hauler', check: s => (s.fleet?.length ?? 0) >= 1 },
+  { id: 'w1m', name: 'Millionaire', text: 'Be worth 1,000,000', check: s => worthOf(s) >= 1e6 },
+  { id: 'jobs10', name: 'Reliable', text: 'Deliver 10 contracts', check: s => (s.stats.delivered ?? 0) >= 10 },
+  { id: 'trusted', name: 'Trusted', text: 'Reach Trusted reputation', check: s => tier(s) >= 2 },
+  { id: 'debtfree', name: 'Free and Clear', text: 'Pay off every credit of debt', check: s => s.debt === 0 && s.day > 1 },
+  { id: 'trader', name: 'Cargo Ship', text: 'Fly a Trader or bigger', check: s => (s.ship ?? 0) >= 2 },
+  { id: 'w10m', name: 'Ten Million', text: 'Be worth 10,000,000', check: s => worthOf(s) >= 1e7 },
+  { id: 'fleet3', name: 'Small Fleet', text: 'Run 3 haulers', check: s => (s.fleet?.length ?? 0) >= 3 },
+  { id: 'respected', name: 'Respected', text: 'Reach Respected reputation', check: s => tier(s) >= 3 },
+  { id: 'spire', name: 'Chip Run', text: 'Dock at Quasar Spire', check: s => !!s.visited?.includes('spire') },
+  { id: 'jobs40', name: 'Star Courier', text: 'Deliver 40 contracts', check: s => (s.stats.delivered ?? 0) >= 40 },
+  { id: 'w100m', name: 'Hundred Million', text: 'Be worth 100,000,000', check: s => worthOf(s) >= 1e8 },
+  { id: 'renowned', name: 'Renowned', text: 'Reach Renowned reputation', check: s => tier(s) >= 4 },
+  { id: 'brine', name: 'Pearl Diver', text: 'Dock at Brine Deep', check: s => !!s.visited?.includes('brine') },
+  { id: 'galleon', name: 'Flying Warehouse', text: 'Fly a Star Galleon or bigger', check: s => (s.ship ?? 0) >= 5 },
+  { id: 'fleet6', name: 'Trade Fleet', text: 'Run 6 haulers', check: s => (s.fleet?.length ?? 0) >= 6 },
+  { id: 'w1b', name: 'Billionaire', text: 'Be worth 1,000,000,000', check: s => worthOf(s) >= 1e9 },
+  { id: 'legend', name: 'Legend', text: 'Reach Legend reputation', check: s => tier(s) >= 6 },
+  { id: 'station', name: 'Station Owner', text: 'Buy Nova Dock station for 2 billion', check: s => !!s.station },
+];
+/** Goals reached since the last check. */
+export function checkGoals(s: State): Goal[] {
+  if (!isCareer(s)) return [];
+  const done = (s.goals ??= []), fresh = GOALS_CAREER.filter(g => !done.includes(g.id) && g.check(s));
+  done.push(...fresh.map(g => g.id));
+  return fresh;
+}
+export const nextGoal = (s: State) => GOALS_CAREER.find(g => !(s.goals ?? []).includes(g.id)) ?? null;
+export function buyStation(s: State): boolean {
+  if (!isCareer(s) || s.station || s.port !== 'nova' || s.cash < STATION_COST || s.travel) return false;
+  s.cash -= STATION_COST; s.station = true;
+  return true;
 }
