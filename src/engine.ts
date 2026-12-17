@@ -2,7 +2,7 @@
 import {
   GOODS, GOOD, GOOD_IDS, PORTS, PORT, HOLD_LEVELS, HOLD_COSTS, ENGINE_DAYS, ENGINE_COSTS, SHIELD_COSTS, SCANNER_COSTS, DECOY_COSTS, TURRET_COSTS, AFTERBURNER_COSTS, COMPUTER_COSTS,
   WAREHOUSE_COST, WAREHOUSE_SPACE, INTEREST, START_CASH, START_DEBT, MODES, FREIGHTERS, MONEY,
-  REP_TIERS, repTier, SHIPS, HAULERS, OFFLINE_CAP_HOURS, STATION_COST,
+  REP_TIERS, repTier, SHIPS, HAULERS, OFFLINE_CAP_HOURS, STATION_COST, MODULES, type ModuleId,
   type GoodId, type PortId, type ModeId, type Port, type Good,
 } from './data';
 
@@ -89,7 +89,9 @@ export interface State {
   goals?: string[];         // career goals reached
   lastSeen?: number;        // real time (ms) the career was last saved, for hauling while away
   rescuedDay?: number;      // a career can be rescued again after 30 days
-  station?: boolean;        // bought Nova Dock: the last goal
+  station?: boolean;        // bought Nova Dock
+  modules?: Partial<Record<ModuleId, number>>; // station modules built, by level
+  rentPaid?: number;        // all the rent the Docking Ring has earned
   haulLog?: number;         // what the fleet earned yesterday
   bounty?: Bounty;          // the wanted pirate captain you are hunting
 }
@@ -463,7 +465,7 @@ export function advanceDay(s: State) {
     s.drift[p.id][g] = s.drift[p.id][g] * 0.8 + gauss(s) * p.volatility * 0.45;
     s.drift[p.id][g] = Math.max(-0.2, Math.min(0.2, s.drift[p.id][g]));
   }
-  if (isCareer(s)) { s.haulLog = runFleet(s, 1); expireBounty(s); }
+  if (isCareer(s)) { s.haulLog = runFleet(s, 1); payRent(s, 1); expireBounty(s); }
   if (rand(s) < 0.5) spawnEvent(s, 1);
   if (rand(s) < 0.2) spawnEvent(s, 0);
   s.events = s.events.filter(e => e.end >= s.day - 1);
@@ -539,7 +541,7 @@ function rollEncounter(s: State, to: PortId): Encounter | null {
   const danger = (portDanger(s, from) + portDanger(s, to)) / 2;
   // Early grace: pirates are rarer in the first days, while the ship has no upgrades.
   const early = s.day <= 6 ? 0.5 : 1;
-  const wPirate = (1.1 + danger * 8 + (s.freighter ?? 0) * 0.35) * ((s.decoys ?? 0) ? 0.35 : 1) * early, wStorm = 1.4, wCrate = 1, wTrader = 0.9;
+  const wPirate = (1.1 + danger * 8 + (s.freighter ?? 0) * 0.35) * ((s.decoys ?? 0) ? 0.35 : 1) * early * patrolMult(s), wStorm = 1.4, wCrate = 1, wTrader = 0.9;
   const wDerelict = 0.9, wDistress = 0.6, wRocks = 0.9, wWhale = 0.4;
   let r = rand(s) * (wPirate + wStorm + wCrate + wTrader + wDerelict + wDistress + wRocks + wWhale);
   const loaded = totalCargo(s) > 0 || s.cash > 200 * MONEY;
@@ -1127,7 +1129,7 @@ export function buyShip(s: State, i: number): boolean {
 }
 
 // ---------- Career: haulers ----------
-export const fleetMax = (t: number) => Math.min(8, 1 + t);
+export const fleetMax = (t: number, s?: State) => Math.min(8, 1 + t) + (s ? hangarSlots(s) : 0);
 /** A hauler buys at one port and sells at another, round and round. What one round trip earns, per day. */
 export function routeDaily(s: State, type: number, from: PortId, to: PortId, g: GoodId): number {
   const h = HAULERS[type];
@@ -1150,7 +1152,7 @@ export function bestRoutes(s: State, type: number, n = 5) {
 export const haulerCost = (type: number) => HAULERS[type].cost;
 export function canHire(s: State, type: number): string | null {
   if (!isCareer(s)) return 'Career only';
-  if ((s.fleet?.length ?? 0) >= fleetMax(tier(s))) return `Your reputation allows ${fleetMax(tier(s))} hauler${fleetMax(tier(s)) > 1 ? 's' : ''}`;
+  if ((s.fleet?.length ?? 0) >= fleetMax(tier(s), s)) return `Your reputation allows ${fleetMax(tier(s), s)} hauler${fleetMax(tier(s), s) > 1 ? 's' : ''}`;
   if (type >= 1 && tier(s) < type * 2) return `Needs ${REP_TIERS[type * 2].name} reputation`;
   if (!PORT[s.port].bank) return 'Hire haulers at a port with a bank';
   if (HAULERS[type].cost > s.cash) return 'Not enough credits';
@@ -1188,13 +1190,14 @@ export function runFleet(s: State, days: number): number {
   return total;
 }
 /** Back after a while away: each real hour counts as a day of hauling, up to a cap. Game days do not pass. */
-export function offlineHaul(s: State, now = Date.now()): { hours: number; days: number; earned: number } | null {
+export function offlineHaul(s: State, now = Date.now()): { hours: number; days: number; earned: number; rent: number } | null {
   if (!isCareer(s) || !s.lastSeen) { s.lastSeen = now; return null; }
   const hours = Math.floor((now - s.lastSeen) / 3.6e6);
-  if (hours < 1 || !s.fleet?.length) { if (hours >= 1) s.lastSeen = now; return null; }
+  if (hours < 1 || (!s.fleet?.length && !rentDaily(s))) { if (hours >= 1) s.lastSeen = now; return null; }
   const days = Math.min(OFFLINE_CAP_HOURS, hours);
   s.lastSeen = now;
-  return { hours, days, earned: runFleet(s, days) };
+  const hauled = runFleet(s, days), rent = payRent(s, days);
+  return { hours, days, earned: hauled + rent, rent };
 }
 
 export const HAUL_LOG = 14;
@@ -1260,6 +1263,10 @@ export const GOALS_CAREER: Goal[] = [
   { id: 'w1b', name: 'Billionaire', text: 'Be worth 1,000,000,000', check: s => worthOf(s) >= 1e9 },
   { id: 'legend', name: 'Legend', text: 'Reach Legend reputation', check: s => tier(s) >= 6 },
   { id: 'station', name: 'Station Owner', text: 'As a Legend, buy Nova Dock station for 2 billion', check: s => !!s.station },
+  { id: 'module1', name: 'Builder', text: 'Build a station module (Nova bank)', check: s => modulesBuilt(s) >= 1 },
+  { id: 'fullstation', name: 'Star Port', text: 'Build every station module to level 3', check: s => modulesBuilt(s) >= 9 },
+  { id: 'rent1b', name: 'Landlord', text: 'Earn 1 billion in docking rent', check: s => (s.rentPaid ?? 0) >= 1e9 },
+  { id: 'w10b', name: 'Ten Billion', text: 'Be worth 10,000,000,000', check: s => worthOf(s) >= 1e10 },
 ];
 /** Goals reached since the last check. */
 export function checkGoals(s: State): Goal[] {
@@ -1273,4 +1280,31 @@ export function buyStation(s: State): boolean {
   if (!isCareer(s) || s.station || s.port !== 'nova' || s.cash < STATION_COST || s.travel || tier(s) < REP_TIERS.length - 1) return false;
   s.cash -= STATION_COST; s.station = true;
   return true;
+}
+/** Station modules (after Nova Dock): level 0..3 of each. */
+export const moduleLvl = (s: State, id: ModuleId) => s.modules?.[id] ?? 0;
+const modVal = (s: State, id: ModuleId) => { const l = moduleLvl(s, id); return l ? MODULES.find(m => m.id === id)!.values[l - 1] : 0; };
+export const rentDaily = (s: State) => isCareer(s) && s.station ? modVal(s, 'ring') : 0;
+export const hangarSlots = (s: State) => isCareer(s) && s.station ? modVal(s, 'hangar') : 0;
+export const patrolMult = (s: State) => (isCareer(s) && s.station && moduleLvl(s, 'patrol')) ? modVal(s, 'patrol') : 1;
+export const moduleCost = (s: State, id: ModuleId) => MODULES.find(m => m.id === id)!.costs[moduleLvl(s, id)] ?? null;
+export function canBuildModule(s: State, id: ModuleId): string | null {
+  if (!isCareer(s) || !s.station) return 'Own Nova Dock first';
+  const c = moduleCost(s, id);
+  if (c == null) return 'Fully built';
+  if (s.port !== 'nova' || s.travel) return 'Build at Nova Dock';
+  if (s.cash < c) return 'Not enough credits';
+  return null;
+}
+export function buildModule(s: State, id: ModuleId): boolean {
+  if (canBuildModule(s, id)) return false;
+  s.cash -= moduleCost(s, id)!;
+  (s.modules ??= {})[id] = moduleLvl(s, id) + 1;
+  return true;
+}
+export const modulesBuilt = (s: State) => MODULES.reduce((n, m) => n + moduleLvl(s, m.id), 0);
+function payRent(s: State, days: number): number {
+  const r = rentDaily(s) * days;
+  if (r) { s.cash += r; s.rentPaid = (s.rentPaid ?? 0) + r; }
+  return r;
 }

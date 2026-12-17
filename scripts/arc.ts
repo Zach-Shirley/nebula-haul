@@ -1,7 +1,7 @@
 // Career arc simulation: a smart trader against a random one, same rules, same upgrades policy.
 // Run: npx vite-node scripts/arc.ts [seeds] [days]
 import * as E from '../src/engine';
-import { SHIPS, HAULERS, PORT, GOOD, REP_TIERS, type PortId, type GoodId } from '../src/data';
+import { SHIPS, HAULERS, PORT, GOOD, REP_TIERS, MODULES, type PortId, type GoodId } from '../src/data';
 
 type Brain = 'smart' | 'random';
 const pickR = <T>(s: E.State, a: T[]) => a[Math.floor(E.rand(s) * a.length)];
@@ -36,7 +36,7 @@ function manage(s: E.State, brain: Brain) {
     E.hireHauler(s, type, brain === 'smart' ? r : { from: pickR(s, E.openPorts(s)).id, to: pickR(s, E.openPorts(s)).id, good: pickR(s, E.tradeGoods(s)).id });
   }
   if (brain === 'smart' && s.day % 7 === 0) for (const h of s.fleet ?? []) { const r = E.bestRoutes(s, h.type, 1)[0]; if (r) E.setRoute(s, h.id, r); }
-  if (s.port === 'nova') E.buyStation(s);
+  if (s.port === 'nova') { E.buyStation(s); for (const m of [...MODULES].sort((a, b) => (E.moduleCost(s, a.id) ?? Infinity) - (E.moduleCost(s, b.id) ?? Infinity))) { const c = E.moduleCost(s, m.id); if (c != null && c * 1.5 < s.cash) E.buildModule(s, m.id); } }
   const b = E.bountyOffer(s); if (b && E.fightOdds(s, b.strength) > 0.6) E.takeBounty(s);
 }
 
@@ -44,7 +44,7 @@ export function play(seed: number, brain: Brain, maxDays: number) {
   const s = E.newGame('career', seed);
   const reached: Record<string, number> = {}, trips: Record<string, number> = {}, tiers: number[] = [];
   E.borrow(s, E.borrowLimit(s));
-  while (s.day < maxDays && !s.station) {
+  while (s.day < maxDays && E.modulesBuilt(s) < 9) {
     if (E.isBroke(s)) { if (!E.rescue(s)) { E.wait(s); continue; } }
     // sell what we carry
     for (const c of [...(s.contracts ?? [])]) if (E.canDeliver(s, c)) E.deliver(s, c.id);
@@ -83,6 +83,6 @@ for (const brain of ['smart', 'random'] as Brain[]) {
   console.log(`\n${brain}: worth at day 30 ${Math.round(at(30)).toLocaleString()} · 100 ${Math.round(at(100)).toLocaleString()} · 200 ${Math.round(at(200)).toLocaleString()} · end ${Math.round(med(runs.map(r => r.worth))).toLocaleString()} (days ${med(runs.map(r => r.s.day))})`);
   console.log('  reputation tier reached (median day):', REP_TIERS.map((t, i) => `${t.name} ${med(runs.map(r => r.tiers[i]))}`).join(' · '));
   console.log('  goals reached (median day, n of', seeds + '):', E.GOALS_CAREER.map(g => { const ds = runs.map(r => r.reached[g.id]).filter(x => x !== undefined); return `${g.id} ${ds.length ? med(ds) : '-'}${ds.length < seeds ? `(${ds.length})` : ''}`; }).join(' · '));
-  console.log('  trips at goal (median):', ['w1m', 'trusted', 'bounty1', 'w10m', 'respected', 'w100m', 'renowned', 'w1b', 'legend', 'station'].map(id => `${id} ${med(runs.map(r => r.trips[id]))}`).join(' · '));
+  console.log('  trips at goal (median):', ['w1m', 'trusted', 'bounty1', 'w10m', 'respected', 'w100m', 'renowned', 'w1b', 'legend', 'station', 'module1', 'w10b', 'fullstation'].map(id => `${id} ${med(runs.map(r => r.trips[id]))}`).join(' · '));
   console.log('  fleet', med(runs.map(r => r.s.fleet!.length)), 'ship', med(runs.map(r => r.s.ship!)), 'delivered', med(runs.map(r => r.s.stats.delivered ?? 0)), 'haulLog/day', med(runs.map(r => r.s.haulLog ?? 0)));
 }

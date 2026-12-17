@@ -228,7 +228,14 @@ export const HAULERS = [
   { id: 'titan', name: 'Hauler Titan', cap: 1000, cost: 4000000, wage: 14000 },
 ];
 export const OFFLINE_CAP_HOURS = 12; // each real hour away counts as one day of hauling, up to this
-export const STATION_COST = 2e9;   // the last Career goal: buy Nova Dock itself
+export const STATION_COST = 2e9;   // buy Nova Dock itself (needs Legend)
+/** After you own Nova Dock: modules you build onto it, three levels each. Bought from the Nova bank. */
+export type ModuleId = 'ring' | 'hangar' | 'patrol';
+export const MODULES: { id: ModuleId; icon: string; name: string; text: string; costs: number[]; values: number[] }[] = [
+  { id: 'ring', icon: '💰', name: 'Docking Ring', text: 'Ships pay you rent to dock. Paid every day, and while you are away.', costs: [250e6, 750e6, 2e9], values: [1.5e6, 4e6, 10e6] },
+  { id: 'hangar', icon: '🛠', name: 'Hangar Bay', text: 'Room for more haulers: +2 each level.', costs: [200e6, 600e6, 1.5e9], values: [2, 4, 6] },
+  { id: 'patrol', icon: '🛡', name: 'Patrol Wing', text: 'Station patrols keep pirates off the lanes.', costs: [150e6, 400e6, 1e9], values: [0.7, 0.5, 0.3] },
+];
 
 export const RANKS: { min: number; title: string }[] = [
   { min: -Infinity, title: 'Lost in Space' },

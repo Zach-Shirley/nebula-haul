@@ -22,9 +22,10 @@ A Career has no last day. You start in a 20-crate Shuttle at Nova Dock and build
 - **Pirate bounties.** From Trusted reputation, bank bounty boards post wanted pirate captains, each one tougher than ordinary pirates. They lurk on the lanes to and from one port for 12 days. Beat one in a fight for a big reward and a burst of reputation; let the poster lapse and nothing is lost. Paying a wanted captain off costs credits, never more than 40% of their bounty, and the hunt goes on. In a Career, repairs after a lost fight are capped at 120,000 credits.
 - **Blockades.** A port can be blockaded for a few days: nobody can fly there, its haulers earn nothing, and what it makes costs more everywhere else.
 - **Contracts** pay more and you can hold more of them as your name grows. Loan interest is capped at 2,000 a day, and Space Rescue comes back every 30 days.
-- **26 goals,** from your first profit to buying Nova Dock station for 2 billion, which its owners only sell to a Legend. The career goes on after that.
+- **Station modules.** Once you own Nova Dock, build three modules onto it at the Nova bank, three levels each: a **Docking Ring** that pays rent every day (also while you are away), a **Hangar Bay** with room for more haulers, and a **Patrol Wing** that keeps pirates off the lanes. Your crown and the station's gold ring show on the map.
+- **30 goals,** from your first profit to buying Nova Dock station for 2 billion (its owners only sell to a Legend), then building it into a full star port. Landlord (1 billion in rent) and Ten Billion are stretch goals for after that.
 
-Measured by `scripts/arc.ts` (a greedy bot that follows the best trade and takes fitting contracts, against a bot that trades at random, same rules and shop policy, 6 seeds, up to 900 days):
+Measured by `scripts/arc.ts` (a greedy bot that follows the best trade and takes fitting contracts, against a bot that trades at random, same rules and shop policy, 6 seeds, up to 1,400 days):
 
 | | Greedy trader (median) | Random trader |
 |---|---|---|
@@ -36,6 +37,8 @@ Measured by `scripts/arc.ts` (a greedy bot that follows the best trade and takes
 | Worth 1B | day 443, trip 272 | never |
 | Legend reputation | day 556, trip 372 | never |
 | Buys Nova Dock | day 562, trip 378 (6 of 6) | never |
+| First station module | day 562 | never |
+| Every module at level 3 | day 853, trip 585 (6 of 6) | never |
 | Worth on day 200 | 116M | −0.4M |
 
 A bot takes the best trade instantly; a person spends more time per trip, so the full arc is several hours of play, with haulers adding to it between sessions.
@@ -98,7 +101,7 @@ Vite and TypeScript with no runtime dependencies apart from the bundled Outfit f
 - A separate AI agent (Sonnet) play-tested a full Quick run on desktop and a Classic run on a 375px phone. Its fixes: resuming a run saved mid-trip, a rescue for broke players, no negative high scores, a pirate tip, map layout, 44px tap targets and a softer best trade loop.
 - v1.5 rebalance after founder play-testing: prices fixed per day with gentle trade impact, public prices for every port, milder news swings, fewer and cheaper pirate fights, 2% interest, clearer labels.
 - v1.6 (after a second founder play-test): freight-scale prices with two top-tier goods, Bulk Freighters, scaled contracts, sold-out and no-buyer markets, news effect lines, whole-day engine tiers, a ship that shows its upgrades, and smoother planet spin. Saves and high scores from earlier versions are reset because the money scale changed.
-- v2.0 Career mode: frontier systems and goods, reputation, ship classes, haulers that work while you are away, blockades, trade fairs, guild convoys, pirate bounties, hauler route history and 26 career goals; the station needs Legend reputation. Timed runs keep their rules; old saves load.
+- v2.0 Career mode: frontier systems and goods, reputation, ship classes, haulers that work while you are away, blockades, trade fairs, guild convoys, pirate bounties, hauler route history, station modules after Nova Dock and 30 career goals; the station needs Legend reputation. Timed runs keep their rules; old saves load.
 - v1.6.1 quality pass: the credits bar stays on screen, phones show the market first, a four-step how-to, a clear travel screen, fair pirate losses, rewards that keep up with your worth, and no more two-port Glitter Reef and Rustbucket Rift loop. Full runs played through the real interface in headless Chromium at 375×812 (touch) and 1280×800.
 - Not tested: real phones and how the music sounds on phone speakers.
 
