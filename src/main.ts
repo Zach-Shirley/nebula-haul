@@ -494,7 +494,7 @@ function showMap(initial?: PortId) {
         <circle cx="${p.x}" cy="${p.y}" r="9" class="hit"/>
         <circle cx="${p.x}" cy="${p.y}" r="${p.id === s.port ? 6 : 5}" fill="url(#pg-${p.id})" class="orb"/>
         ${p.ring ? `<ellipse cx="${p.x}" cy="${p.y}" rx="8" ry="2.2" class="ring"/>` : ''}
-        <text x="${labelAt(p, s.port).x}" y="${labelAt(p, s.port).y}" class="pname" ${p.side ? 'style="text-anchor:end"' : ''}>${p.id === s.port ? '📍 ' : ''}${E.blockade(s, p.id) ? '🚫 ' : ''}${p.name}</text>
+        <text x="${labelAt(p, s.port).x}" y="${labelAt(p, s.port).y}" class="pname" ${p.side ? 'style="text-anchor:end"' : ''}>${p.id === s.port ? '📍 ' : ''}${E.blockade(s, p.id) ? '🚫 ' : ''}${s.bounty?.port === p.id ? '🎯 ' : ''}${p.name}</text>
         ${p.id !== s.port ? `<text x="${p.x + 6}" y="${p.y - 5}" class="pnum">${others.indexOf(p) + 1}</text>` : ''}
         ${hints && hints[p.id] && hints[p.id]!.profit > 0 ? (() => { const hx = p.x > 80 ? p.x - 16 : p.x + 16; return `<g class="hint"><rect x="${hx - 7.5}" y="${p.y - 2.8}" width="15" height="5.6" rx="2.8"/><text x="${hx}" y="${p.y + 1.3}">+${short(hints[p.id]!.profit)}</text></g>`; })() : ''}
       </g>`).join('')}
@@ -624,7 +624,7 @@ const ENC_ART: Record<E.Encounter['kind'], [string, string, string]> = {
 };
 function showEncounter() {
   const s = S!, e = s.encounter!;
-  const [icon, title, text] = ENC_ART[e.kind];
+  const [icon, title, text] = e.kind === 'pirates' && e.boss ? ['🎯', `${e.boss}!`, `The wanted captain ${e.boss} blocks the lane, cannons glowing. Beat them in a fight to collect the bounty.`] : ENC_ART[e.kind];
   const scary = e.kind === 'pirates' || e.kind === 'storm' || e.kind === 'asteroids';
   sfx(scary ? 'alarm' : 'good');
   const extra = e.kind === 'pirates' ? `<p class="dim">Pirate strength ${'💀'.repeat(e.strength)}</p>${s.engine + s.shields < 2 ? '<p class="tip">Tip: paying is the safe choice. Engine and shield upgrades at a shipyard boost your odds of escaping or winning.</p>' : ''}` : e.kind === 'trader' ? `<p class="dim">Selling ${e.qty} ${GOOD[e.good].emoji} ${GOOD[e.good].name}</p>`
@@ -686,7 +686,8 @@ function renderJobs() {
       const ok = E.canDeliver(s, c), here = c.to === s.port;
       return `<li class="${ok ? 'ready' : ''}"><div>${jobLine(c)}</div>${ok ? `<button class="btn primary small" data-deliver="${c.id}">Deliver</button>`
         : here ? `<small class="neg">Need ${c.qty - E.deliverable(s, c)} more</small>` : `<small class="dim">have ${s.cargo[c.good]}/${c.qty}</small>`}</li>`;
-    }).join('')}</ul>` : '<p class="dim jobs-empty">No jobs yet. Ports post delivery jobs with big rewards.</p>'}`;
+    }).join('')}</ul>` : '<p class="dim jobs-empty">No jobs yet. Ports post delivery jobs with big rewards.</p>'}
+    ${s.bounty ? `<p class="wanted">🎯 <b>Wanted: ${esc(s.bounty.name)}</b> ${'💀'.repeat(s.bounty.strength)} on the lanes to and from <b>${PORT[s.bounty.port].name}</b> · beat them by day ${s.bounty.due} for <b class="pos">+${fmt(s.bounty.reward)}</b> and +${s.bounty.rep} reputation</p>` : ''}`;
   $('#job-board').onclick = () => { sfx('click'); showJobs(); };
   el.querySelectorAll<HTMLElement>('[data-deliver]').forEach(b => b.onclick = () => doDeliver(+b.dataset.deliver!, b));
 }
@@ -849,14 +850,32 @@ function shipClasses(s: E.State) {
   }).join('')}</div>`;
 }
 
+/** Career: the Patrol's wanted poster at a bank. */
+function bountyBoard(s: E.State) {
+  if (s.bounty) { const b = s.bounty; return `<h3>🎯 Bounty board</h3><p class="fine">You are hunting <b>${esc(b.name)}</b> ${'💀'.repeat(b.strength)} near ${PORT[b.port].name} until day ${b.due}: <b class="pos">+${fmt(b.reward)}</b>. Fly to or from ${PORT[b.port].name} to find them, and fight to win (your odds now: ${Math.round(E.fightOdds(s, b.strength) * 100)}%).</p><button class="chip" id="drop-bounty">Give up the hunt</button>`; }
+  if (E.tier(s) < 2) return `<h3>🎯 Bounty board</h3><p class="fine">The Patrol posts pirate bounties for <b>Trusted</b> captains and up.</p>`;
+  const b = E.bountyOffer(s);
+  if (!b) return `<h3>🎯 Bounty board</h3><p class="fine">No wanted posters here today.</p>`;
+  const odds = Math.round(E.fightOdds(s, b.strength) * 100);
+  return `<h3>🎯 Bounty board</h3><div class="offer"><div><span><b>WANTED: ${esc(b.name)}</b> ${'💀'.repeat(b.strength)}</span><small>Prowls the lanes to and from <b>${PORT[b.port].name}</b>. Beat them by day ${b.due}: <b class="pos">+${fmt(b.reward)}</b> and +${b.rep} reputation.</small><small class="${odds < 50 ? 'neg' : 'dim'}">Your fight odds against them: ${odds}%.${odds < 50 ? ' Shields, armor and a Laser Turret help.' : ''}</small></div><button class="btn primary small" id="take-bounty">Hunt</button></div>`;
+}
+
 // ---------- Career: fleet and goals ----------
+/** A hauler's last two weeks as little bars, with its 7-day total and its total on this route. */
+function haulBars(h: E.Hauler) {
+  const { log, week, avg } = E.haulHistory(h);
+  if (!log.length) return `<small class="dim">New on this route · earned ${fmt(h.earned)} in all</small>`;
+  const top = Math.max(1, ...log.map(Math.abs));
+  return `<div class="hbars" title="Last ${log.length} days">${log.map(v => `<i class="${v < 0 ? 'neg' : ''}" style="height:${Math.max(8, Math.round(Math.abs(v) / top * 100))}%"></i>`).join('')}</div>
+    <small class="dim">Last 7 days <b class="${week >= 0 ? 'pos' : 'neg'}">${week >= 0 ? '+' : '−'}${fmt(Math.abs(week))}</b> · avg ${fmt(avg)}/day${h.since ? ` · on this route since day ${h.since}` : ''} · ${fmt(h.earned)} in all</small>`;
+}
 function routeLine(r: { from: PortId; to: PortId; good: GoodId }) { return `${GOOD[r.good].emoji} ${PORT[r.from].name} → ${PORT[r.to].name}`; }
 function showFleet() {
   const s = S!, fleet = s.fleet ?? [], max = E.fleetMax(E.tier(s));
   openModal(`<h2>🚚 Your fleet <small class="dim">${fleet.length}/${max}</small></h2>
-    <p class="tag">Haulers run one bulk route (food, ice or tea) on their own, there and back. They earn every day, and while you are away: each hour away counts as a day, up to ${OFFLINE_CAP_HOURS}. Yesterday they earned <b class="${(s.haulLog ?? 0) >= 0 ? 'pos' : 'neg'}">${(s.haulLog ?? 0) >= 0 ? '+' : '−'}${fmt(Math.abs(s.haulLog ?? 0))}</b>.</p>
+    <p class="tag">Haulers run one bulk route (food, ice or tea) on their own, there and back. They earn every day, and while you are away: each hour away counts as a day, up to ${OFFLINE_CAP_HOURS}. ${fleet.length ? (() => { const last = fleet.reduce((a, h) => a + (h.log?.at(-1) ?? 0), 0); return `Their last day earned <b class="${last >= 0 ? 'pos' : 'neg'}">${last >= 0 ? '+' : '−'}${fmt(Math.abs(last))}</b>.`; })() : ''}</p>
     ${fleet.length ? `<div class="offers">${fleet.map(h => { const d = E.routeDaily(s, h.type, h.from, h.to, h.good); return `<div class="offer"><div><span><b>${HAULERS[h.type].name}</b> · ${HAULERS[h.type].cap} crates</span>
-      <small>${routeLine(h)} · <b class="${d >= 0 ? 'pos' : 'neg'}">${d >= 0 ? '+' : '−'}${fmt(Math.abs(d))}/day</b>${E.blockade(s, h.from) || E.blockade(s, h.to) ? ' · 🚫 blockaded' : ''}</small><small class="dim">Earned ${fmt(h.earned)} so far</small></div>
+      <small>${routeLine(h)} · <b class="${d >= 0 ? 'pos' : 'neg'}">${d >= 0 ? '+' : '−'}${fmt(Math.abs(d))}/day</b> today${E.blockade(s, h.from) || E.blockade(s, h.to) ? ' · 🚫 blockaded' : ''}</small>${haulBars(h)}</div>
       <div class="col-btns"><button class="chip" data-route="${h.id}">Route</button><button class="chip" data-sellh="${h.id}">Sell ${short(HAULERS[h.type].cost / 2)}</button></div></div>`; }).join('')}</div>` : '<p class="dim">No haulers yet.</p>'}
     <h3>Hire</h3><div class="offers">${HAULERS.map((h, i) => { const why = E.canHire(s, i), best = E.bestRoutes(s, i, 1)[0]; return `<div class="offer ${why ? 'warn' : ''}"><div><span><b>${h.name}</b> · ${h.cap} crates · wage ${fmt(h.wage)}/day</span>
       <small>${best ? `Best route now: ${routeLine(best)} <b class="pos">+${fmt(best.daily)}/day</b>` : 'No profitable bulk route right now'}</small>${why ? `<small class="neg">${why}</small>` : ''}</div>
@@ -905,10 +924,13 @@ function showBank() {
       ${[5000, 20000, 100000].filter(n => n <= lim).map(n => `<button class="chip" data-b="${n}">+${fmt(n)}</button>`).join('')}
       <button class="chip" data-b="max" ${lim ? '' : 'disabled'}>Max +${fmt(lim)}</button></div>
     <p class="fine">You can borrow up to ${cr(lim)} more right now.</p><p class="keys">R repays as much as you can</p>
+    ${E.isCareer(s) ? bountyBoard(s) : ''}
     ${E.isCareer(s) && s.port === 'nova' && !s.station ? `<h3>🏢 Buy Nova Dock</h3>${(() => { const legend = E.tier(s) >= REP_TIERS.length - 1, ok = legend && s.cash >= STATION_COST; return `<p class="fine">The station's owners will sell for ${cr(STATION_COST)}, but only to a Legend.${legend ? '' : ` You are ${REP_TIERS[E.tier(s)].name}.`} It is the last career goal.</p><button class="btn ${ok ? 'primary' : ''}" id="station" ${ok ? '' : 'disabled'}>${legend ? 'Buy the station' : '🔒 Needs Legend reputation'}</button>`; })()}` : ''}
     <button class="btn ghost" data-close data-autofocus>Done</button>`,
   { keys: e => { if (e.key === 'r' || e.key === 'R') { doRepay('all'); return true; } } });
   document.querySelectorAll<HTMLElement>('[data-r]').forEach(b => b.onclick = () => doRepay(b.dataset.r!));
+  $('#take-bounty')?.addEventListener('click', () => { if (E.takeBounty(s)) { sfx('alarm'); render(); showBank(); toast(`🎯 You are hunting <b>${esc(s.bounty!.name)}</b>!`, 'good'); } });
+  $('#drop-bounty')?.addEventListener('click', () => { E.dropBounty(s); sfx('click'); render(); showBank(); });
   $('#station')?.addEventListener('click', () => { if (E.buyStation(s)) { sfx('upgrade'); closeModal(); render(); confetti(); openModal(`<h2>🏢 You own Nova Dock!</h2><p class="tag">From a 20-crate shuttle to the biggest station in the galaxy. Your career goes on as long as you like.</p><button class="btn primary big" data-close data-autofocus>Keep flying</button>`); } });
   document.querySelectorAll<HTMLElement>('[data-b]').forEach(b => b.onclick = () => {
     const amt = b.dataset.b === 'max' ? E.borrowLimit(s) : +b.dataset.b!;

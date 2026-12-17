@@ -32,7 +32,7 @@ export interface Contract {
 export interface Seen { day: number; buy: Stock; sell: Stock }
 
 export type Encounter =
-  | { kind: 'pirates'; strength: number }
+  | { kind: 'pirates'; strength: number; boss?: string }
   | { kind: 'storm' }
   | { kind: 'crate'; good: GoodId; qty: number; cash: number }
   | { kind: 'trader'; good: GoodId; qty: number; price: number }
@@ -76,7 +76,7 @@ export interface State {
   encounter: Encounter | null;
   over: boolean;
   rescued?: boolean;
-  stats: { trips: number; sold: number; profit: number; piratesBeaten: number; bestSale: number; helped?: number; salvaged?: number; delivered?: number };
+  stats: { trips: number; sold: number; profit: number; piratesBeaten: number; bestSale: number; helped?: number; salvaged?: number; delivered?: number; bounties?: number };
   contracts?: Contract[];   // accepted jobs
   offers?: Partial<Record<PortId, { day: number; list: Contract[] }>>;
   nextContractId?: number;
@@ -91,9 +91,12 @@ export interface State {
   rescuedDay?: number;      // a career can be rescued again after 30 days
   station?: boolean;        // bought Nova Dock: the last goal
   haulLog?: number;         // what the fleet earned yesterday
+  bounty?: Bounty;          // the wanted pirate captain you are hunting
 }
 
-export interface Hauler { id: number; type: number; from: PortId; to: PortId; good: GoodId; earned: number }
+export interface Bounty { name: string; port: PortId; strength: number; reward: number; rep: number; due: number }
+
+export interface Hauler { id: number; type: number; from: PortId; to: PortId; good: GoodId; earned: number; log?: number[]; since?: number }
 
 // ---------- RNG (mulberry32, state kept in the save) ----------
 export function rand(s: State): number {
@@ -460,7 +463,7 @@ export function advanceDay(s: State) {
     s.drift[p.id][g] = s.drift[p.id][g] * 0.8 + gauss(s) * p.volatility * 0.45;
     s.drift[p.id][g] = Math.max(-0.2, Math.min(0.2, s.drift[p.id][g]));
   }
-  if (isCareer(s)) s.haulLog = runFleet(s, 1);
+  if (isCareer(s)) { s.haulLog = runFleet(s, 1); expireBounty(s); }
   if (rand(s) < 0.5) spawnEvent(s, 1);
   if (rand(s) < 0.2) spawnEvent(s, 0);
   s.events = s.events.filter(e => e.end >= s.day - 1);
@@ -529,6 +532,9 @@ const num = (n: number) => Math.round(n).toLocaleString('en-US');
 
 function rollEncounter(s: State, to: PortId): Encounter | null {
   const from = s.travel!.from;
+  // the wanted captain lurks on the lanes around their port
+  const b = s.bounty;
+  if (b && s.day <= b.due && (b.port === from || b.port === to) && rand(s) < 0.55) return { kind: 'pirates', strength: b.strength, boss: b.name };
   if (rand(s) >= tripRisk(s, to, from)) return null;
   const danger = (portDanger(s, from) + portDanger(s, to)) / 2;
   // Early grace: pirates are rarer in the first days, while the ship has no upgrades.
@@ -678,6 +684,13 @@ export function resolveEncounter(s: State, choice: string): Outcome {
           s.stats.piratesBeaten++;
           gainRep(s, 3);
           out = { good: true, title: 'Victory!', text: `The pirates flee and drop ${num(loot)} credits of loot.` };
+          if (e.boss && s.bounty?.name === e.boss) {
+            const b = s.bounty;
+            s.cash += b.reward; gainRep(s, b.rep);
+            s.stats.bounties = (s.stats.bounties ?? 0) + 1;
+            s.bounty = undefined;
+            out = { good: true, title: 'Bounty collected!', text: `${b.name} surrenders! The Patrol pays the ${num(b.reward)} credit bounty, plus ${num(loot)} credits of loot, and every port hears about it (+${b.rep} reputation).` };
+          }
         } else {
           const lost = loseCargo(s, 0.35);
           const fee = Math.min(s.cash, Math.round(s.cash * 0.08));
@@ -1139,13 +1152,13 @@ export function canHire(s: State, type: number): string | null {
 export function hireHauler(s: State, type: number, route: { from: PortId; to: PortId; good: GoodId }): boolean {
   if (canHire(s, type) || s.travel) return false;
   s.cash -= HAULERS[type].cost;
-  (s.fleet ??= []).push({ id: (s.nextContractId = (s.nextContractId ?? 1) + 1), type, ...route, earned: 0 });
+  (s.fleet ??= []).push({ id: (s.nextContractId = (s.nextContractId ?? 1) + 1), type, ...route, earned: 0, log: [], since: s.day });
   return true;
 }
 export function setRoute(s: State, id: number, route: { from: PortId; to: PortId; good: GoodId }): boolean {
   const h = s.fleet?.find(x => x.id === id);
   if (!h || !isOpen(s, route.from) || !isOpen(s, route.to) || route.from === route.to) return false;
-  Object.assign(h, route);
+  Object.assign(h, route, { log: [], since: s.day }); // a new route starts a new history
   return true;
 }
 export function sellHauler(s: State, id: number): boolean {
@@ -1159,8 +1172,9 @@ export function sellHauler(s: State, id: number): boolean {
 export function runFleet(s: State, days: number): number {
   let total = 0;
   for (const h of s.fleet ?? []) {
-    const d = routeDaily(s, h.type, h.from, h.to, h.good) * days;
+    const day = routeDaily(s, h.type, h.from, h.to, h.good), d = day * days;
     h.earned += d; total += d;
+    h.log = [...(h.log ?? []), ...Array(Math.min(days, HAUL_LOG)).fill(day)].slice(-HAUL_LOG);
   }
   s.cash += total;
   if (s.cash < 0) { s.debt -= s.cash; s.cash = 0; }
@@ -1174,6 +1188,39 @@ export function offlineHaul(s: State, now = Date.now()): { hours: number; days: 
   const days = Math.min(OFFLINE_CAP_HOURS, hours);
   s.lastSeen = now;
   return { hours, days, earned: runFleet(s, days) };
+}
+
+export const HAUL_LOG = 14;
+/** A hauler's last days, newest last, and what its last 7 earned. */
+export function haulHistory(h: Hauler) {
+  const log = h.log ?? [], week = log.slice(-7).reduce((a, b) => a + b, 0);
+  return { log, week, avg: log.length ? Math.round(log.reduce((a, b) => a + b, 0) / log.length) : 0 };
+}
+
+// ---------- Career: pirate bounties ----------
+const CAPTAINS = ['Captain Rustfang', 'Mad Molly Vortex', 'Old One-Thruster', 'The Grinning Comet', 'Baron Scrapjaw', 'Nebula Nell', 'Admiral Gloom', 'Twin-Tail Tess', 'Skullbolt Kade', 'The Pickled Prince'];
+/** The bounty posted at this bank today (Trusted reputation and up), or null. One hunt at a time. */
+export function bountyOffer(s: State): Bounty | null {
+  if (!isCareer(s) || tier(s) < 2 || s.bounty || !PORT[s.port].bank) return null;
+  // the same offer all day at this port
+  const h = [...`${s.port}${s.day}${s.seed}`].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+  if (h % 3 === 0) return null;
+  const ports = openPorts(s).filter(p => p.id !== s.port && p.id !== 'nova');
+  const port = ports[h % ports.length].id, t = tier(s);
+  const strength = Math.min(7, 4 + Math.floor(t / 2) + (h % 2));
+  const reward = Math.round(Math.max(150000, score(s).total * 0.04) * (1 + (strength - 4) * 0.25) / 1000) * 1000;
+  return { name: CAPTAINS[h % CAPTAINS.length], port, strength, reward, rep: 10 + 3 * t, due: s.day + 12 };
+}
+export function takeBounty(s: State): boolean {
+  const b = bountyOffer(s);
+  if (!b || s.travel) return false;
+  s.bounty = b;
+  return true;
+}
+export function dropBounty(s: State) { s.bounty = undefined; }
+/** Bounties that run out simply lapse: the captain slips away. */
+function expireBounty(s: State) {
+  if (s.bounty && s.day > s.bounty.due) { (s.notes ??= []).push(`🎯 ${s.bounty.name} slipped away. The bounty has lapsed.`); s.bounty = undefined; }
 }
 
 // ---------- Career: goals ----------
@@ -1193,12 +1240,14 @@ export const GOALS_CAREER: Goal[] = [
   { id: 'trader', name: 'Cargo Ship', text: 'Fly a Trader or bigger', check: s => (s.ship ?? 0) >= 2 },
   { id: 'w10m', name: 'Ten Million', text: 'Be worth 10,000,000', check: s => worthOf(s) >= 1e7 },
   { id: 'fleet3', name: 'Small Fleet', text: 'Run 3 haulers', check: s => (s.fleet?.length ?? 0) >= 3 },
+  { id: 'bounty1', name: 'Bounty Hunter', text: 'Collect a pirate bounty (bank bounty boards, from Trusted)', check: s => (s.stats.bounties ?? 0) >= 1 },
   { id: 'respected', name: 'Respected', text: 'Reach Respected reputation', check: s => tier(s) >= 3 },
   { id: 'spire', name: 'Chip Run', text: 'Dock at Quasar Spire', check: s => !!s.visited?.includes('spire') },
   { id: 'jobs40', name: 'Star Courier', text: 'Deliver 40 contracts', check: s => (s.stats.delivered ?? 0) >= 40 },
   { id: 'w100m', name: 'Hundred Million', text: 'Be worth 100,000,000', check: s => worthOf(s) >= 1e8 },
   { id: 'renowned', name: 'Renowned', text: 'Reach Renowned reputation', check: s => tier(s) >= 4 },
   { id: 'brine', name: 'Pearl Diver', text: 'Dock at Brine Deep', check: s => !!s.visited?.includes('brine') },
+  { id: 'bounty5', name: 'Scourge of Pirates', text: 'Collect 5 pirate bounties', check: s => (s.stats.bounties ?? 0) >= 5 },
   { id: 'galleon', name: 'Flying Warehouse', text: 'Fly a Star Galleon or bigger', check: s => (s.ship ?? 0) >= 5 },
   { id: 'fleet6', name: 'Trade Fleet', text: 'Run 6 haulers', check: s => (s.fleet?.length ?? 0) >= 6 },
   { id: 'w1b', name: 'Billionaire', text: 'Be worth 1,000,000,000', check: s => worthOf(s) >= 1e9 },

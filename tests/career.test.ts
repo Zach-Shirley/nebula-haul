@@ -182,6 +182,64 @@ describe('career mode', () => {
     expect(km.has('fair') || km.has('convoy') || km.has('blockade')).toBe(false);
   });
 
+  it('haulers keep a two-week history per route, and a new route starts a new one', () => {
+    const s = career(5); s.cash = 1e6; s.port = 'nova';
+    E.hireHauler(s, 0, E.bestRoutes(s, 0, 1)[0]);
+    for (let d = 0; d < 20; d++) E.advanceDay(s);
+    const h = s.fleet![0];
+    expect(h.log!.length).toBe(E.HAUL_LOG);
+    expect(E.haulHistory(h).week).toBe(h.log!.slice(-7).reduce((a, b) => a + b, 0));
+    s.lastSeen = Date.now() - 3 * 3.6e6;
+    E.offlineHaul(s);
+    expect(h.log!.length).toBe(E.HAUL_LOG); // still capped
+    const r = E.bestRoutes(s, 0, 3)[2];
+    E.setRoute(s, h.id, r);
+    expect(h.log).toEqual([]);
+    expect(h.since).toBe(s.day);
+  });
+
+  it('bounties: offered from Trusted, the wanted captain waits near their port, beating them pays', () => {
+    const s = career(21); s.port = 'nova';
+    expect(E.bountyOffer(s)).toBeNull(); // Unknown captains get no posters
+    E.gainRep(s, REP_TIERS[3].min); s.notes = [];
+    let b: E.Bounty | null = null;
+    for (const p of ['nova', 'moss', 'cinder', 'frost', 'glitter', 'halo', 'zap'] as const) for (let d = 0; d < 6 && !b; d++) { s.port = p; s.day += d; b = E.bountyOffer(s); }
+    expect(b).not.toBeNull();
+    expect(E.bountyOffer(s)).toEqual(b); // the same all day
+    expect(E.takeBounty(s)).toBe(true);
+    expect(E.bountyOffer(s)).toBeNull(); // one hunt at a time
+    // fly to the captain's port until they show up, then win the fight
+    s.shields = 3; s.turret = 1; s.cash = 1e6;
+    const rep = s.rep!, cash0 = s.cash;
+    let met = false;
+    for (let i = 0; i < 40 && !met; i++) {
+      s.port = s.port === b!.port ? 'nova' : b!.port === 'nova' ? 'moss' : 'nova';
+      const e = E.depart(s, b!.port);
+      if (e?.kind === 'pirates' && e.boss) {
+        met = true;
+        // find a winning roll, then fight with it
+        const base = JSON.stringify(s);
+        const seed = Array.from({ length: 50 }, (_, k) => k + 1).find(k => { const c = JSON.parse(base); c.rng = k; return E.resolveEncounter(c, 'fight').title === 'Bounty collected!'; })!;
+        s.rng = seed;
+        expect(E.resolveEncounter(s, 'fight').title).toBe('Bounty collected!');
+      } else { s.encounter = null; }
+      E.arrive(s);
+      s.day = Math.min(s.day, b!.due - 1);
+    }
+    expect(met).toBe(true);
+    expect(s.bounty).toBeUndefined();
+    expect(s.stats.bounties).toBe(1);
+    expect(s.rep!).toBeGreaterThanOrEqual(rep + b!.rep);
+    expect(s.cash).toBeGreaterThan(cash0 + b!.reward * 0.9);
+  });
+
+  it('an unclaimed bounty lapses on its due day', () => {
+    const s = career(22); E.gainRep(s, REP_TIERS[2].min);
+    s.bounty = { name: 'X', port: 'moss', strength: 5, reward: 1, rep: 1, due: s.day + 1 };
+    E.advanceDay(s); expect(s.bounty).toBeDefined();
+    E.advanceDay(s); expect(s.bounty).toBeUndefined();
+  });
+
   it('an old v2 save without the new goods still loads and trades', () => {
     const s: any = JSON.parse(JSON.stringify(E.newGame('classic', 4)));
     const strip = (o: any) => { for (const g of ['tea', 'silk', 'chips', 'pearls']) delete o[g]; };

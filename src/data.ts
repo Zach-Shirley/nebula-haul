@@ -204,8 +204,8 @@ export const REP_TIERS = [
   { min: 150, name: 'Trusted' },
   { min: 400, name: 'Respected' },
   { min: 900, name: 'Renowned' },
-  { min: 1500, name: 'Famous' },
-  { min: 2100, name: 'Legend' },
+  { min: 1600, name: 'Famous' },
+  { min: 2500, name: 'Legend' },
 ];
 export function repTier(rep: number) { let t = 0; REP_TIERS.forEach((r, i) => { if (rep >= r.min) t = i; }); return t; }
 
