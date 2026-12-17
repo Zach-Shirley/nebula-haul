@@ -18,21 +18,23 @@ A Career has no last day. You start in a 20-crate Shuttle at Nova Dock and build
 - **The frontier.** Each tier opens something: **Ember Gate** (Plasma Tea), **Vela Outpost** (Star Silk), **Quasar Spire** (Quantum Chips) and **Brine Deep** (Void Pearls, 90,000 a crate). The four frontier goods go on sale everywhere once Ember Gate opens.
 - **Ship classes.** Seven hulls from the Shuttle to the 1,500-crate Leviathan, sold at shipyards for a 50% trade-in on your old one. A hull sets your hold and can be faster, slower or armored.
 - **Haulers.** Hire a Skiff, Barge or Titan at any bank and give it a bulk route (food, ice or tea). It earns that route's margin, minus wages, every day. While you are away it keeps going: each real hour counts as one day of hauling, up to 12, and the game shows what they earned when you come back. Game days do not pass while you are away. Your reputation sets how many you can run.
+- **Frontier events.** Once a frontier system is open, a **Trade Fair** can lift every price at a frontier port for a few days (a great place to sell), and a **Guild Convoy** doubles what haulers earn on routes to or from it.
 - **Blockades.** A port can be blockaded for a few days: nobody can fly there, its haulers earn nothing, and what it makes costs more everywhere else.
 - **Contracts** pay more and you can hold more of them as your name grows. Loan interest is capped at 2,000 a day, and Space Rescue comes back every 30 days.
-- **24 goals,** from your first profit to buying Nova Dock station for 2 billion. The career goes on after that.
+- **24 goals,** from your first profit to buying Nova Dock station for 2 billion, which its owners only sell to a Legend. The career goes on after that.
 
-Measured by `scripts/arc.ts` (a greedy bot that follows the best trade and takes fitting contracts, against a bot that trades at random, same rules and shop policy, 6 seeds, up to 800 days):
+Measured by `scripts/arc.ts` (a greedy bot that follows the best trade and takes fitting contracts, against a bot that trades at random, same rules and shop policy, 6 seeds, up to 900 days):
 
 | | Greedy trader (median) | Random trader |
 |---|---|---|
-| Worth 1M | day 38, trip 17 | never |
-| Trusted reputation | day 56 | day 560 |
-| Worth 100M | day 189, trip 129 | never |
-| Renowned reputation | day 212 | never |
-| Worth 1B | day 513, trip 336 | never |
-| Buys Nova Dock | day 623, trip 415 (6 of 6) | never |
-| Worth on day 200 | 106M | −0.4M |
+| Worth 1M | day 37, trip 16 | never |
+| Trusted reputation | day 60 | day 566 |
+| Worth 100M | day 194, trip 131 | never |
+| Renowned reputation | day 210 | never |
+| Worth 1B | day 513, trip 324 | never |
+| Legend reputation | day 555, trip 367 | never |
+| Buys Nova Dock | day 654, trip 435 (6 of 6) | never |
+| Worth on day 200 | 113M | −0.4M |
 
 A bot takes the best trade instantly; a person spends more time per trip, so the full arc is several hours of play, with haulers adding to it between sessions.
 
@@ -94,7 +96,7 @@ Vite and TypeScript with no runtime dependencies apart from the bundled Outfit f
 - A separate AI agent (Sonnet) play-tested a full Quick run on desktop and a Classic run on a 375px phone. Its fixes: resuming a run saved mid-trip, a rescue for broke players, no negative high scores, a pirate tip, map layout, 44px tap targets and a softer best trade loop.
 - v1.5 rebalance after founder play-testing: prices fixed per day with gentle trade impact, public prices for every port, milder news swings, fewer and cheaper pirate fights, 2% interest, clearer labels.
 - v1.6 (after a second founder play-test): freight-scale prices with two top-tier goods, Bulk Freighters, scaled contracts, sold-out and no-buyer markets, news effect lines, whole-day engine tiers, a ship that shows its upgrades, and smoother planet spin. Saves and high scores from earlier versions are reset because the money scale changed.
-- v2.0 Career mode: frontier systems and goods, reputation, ship classes, haulers that work while you are away, blockades and 24 career goals. Timed runs keep their rules; old saves load.
+- v2.0 Career mode: frontier systems and goods, reputation, ship classes, haulers that work while you are away, blockades, trade fairs, guild convoys and 24 career goals; the station needs Legend reputation. Timed runs keep their rules; old saves load.
 - v1.6.1 quality pass: the credits bar stays on screen, phones show the market first, a four-step how-to, a clear travel screen, fair pirate losses, rewards that keep up with your worth, and no more two-port Glitter Reef and Rustbucket Rift loop. Full runs played through the real interface in headless Chromium at 375×812 (touch) and 1280×800.
 - Not tested: real phones and how the music sounds on phone speakers.
 

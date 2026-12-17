@@ -456,28 +456,45 @@ function showTrade(mode: 'buy' | 'sell', g: GoodId) {
 }
 
 // ---------- Map / travel ----------
+/** Where a port's name sits on the star map. */
+function labelAt(p: (typeof PORTS)[number], here: PortId) {
+  if (p.side) return { x: p.x - 7, y: p.y + 1.5 };
+  return { x: p.x, y: p.y + (p.y > 85 || (p.id === here && p.y > 12) ? -9 : 11) };
+}
 function showMap(initial?: PortId) {
   const s = S!;
   let target: PortId | null = initial ?? null;
   const others = E.openPorts(s).filter(p => p.id !== s.port);
   const locked = E.isCareer(s) ? PORTS.filter(p => !E.isOpen(s, p.id)) : [];
+  const chips: { x: number; y: number }[] = []; // trip-day labels already placed on the map
   const draw = () => {
     const here = PORT[s.port];
     const hints = E.level(s, 'computer') ? E.bestTrades(s) : null;
     const svg = `<svg viewBox="-8 -6 116 112" class="starmap" role="img" aria-label="Star map">
       <defs>${PORTS.map(p => `<radialGradient id="pg-${p.id}" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="${p.colors[0]}"/><stop offset=".55" stop-color="${p.colors[1]}"/><stop offset="1" stop-color="${p.colors[2]}"/></radialGradient>`).join('')}</defs>
-      ${others.map(p => {
+      ${(chips.length = 0, others).map(p => {
         const ok = E.canTravel(s, p.id), d = E.travelDays(s, p.id);
-        const mx = here.x + (p.x - here.x) * 0.54, my = here.y + (p.y - here.y) * 0.54; // nearer the destination, clear of your own port's label
+        // nearer the destination, clear of your own port's label; slide along the line if a port or its name is in the way
+        const len = Math.hypot(p.x - here.x, p.y - here.y), nx = -(p.y - here.y) / len, ny = (p.x - here.x) / len;
+        const at = (f: number, off = 0) => ({ x: here.x + (p.x - here.x) * f + nx * off, y: here.y + (p.y - here.y) * f + ny * off, off });
+        // keep the clearest spot: the most room between the chip and every planet and name on the map
+        const room = (c: { x: number; y: number }) => Math.min(...E.worldPorts(s).flatMap(q => {
+          const l = labelAt(q, s.port), hw = q.name.length * 1.05 + (q.id === s.port ? 3 : 0), cx = q.side ? l.x - hw : l.x;
+          return [Math.hypot(c.x - q.x, c.y - q.y) - 11, Math.max(Math.abs(c.x - cx) - hw - 5, Math.abs(c.y - (l.y - 1.5)) - 5.9)];
+        }), ...chips.map(o => Math.max(Math.abs(c.x - o.x) - 10.5, Math.abs(c.y - o.y) - 7.3)));
+        // the first clear spot on the line; off to the side only when the whole line is crowded
+        const onLine = [0.54, 0.46, 0.62, 0.38, 0.7].map(f => at(f)), side = [0.54, 0.46, 0.62].flatMap(f => [at(f, 6.5), at(f, -6.5)]);
+        const { x: mx, y: my } = onLine.find(c => room(c) >= -1) ?? side.find(c => room(c) >= -1) ?? onLine[0];
+        chips.push({ x: mx, y: my });
         return `<line x1="${here.x}" y1="${here.y}" x2="${p.x}" y2="${p.y}" class="route ${target === p.id ? 'on' : ''} ${ok ? '' : 'off'}"/>
           <g class="dlabel ${target === p.id ? 'on' : ''}"><rect x="${mx - 5}" y="${my - 3.4}" width="10" height="6.8" rx="3.4"/><text x="${mx}" y="${my + 1.6}">${d}d</text></g>`;
       }).join('')}
-      ${locked.map(p => `<g class="node locked"><circle cx="${p.x}" cy="${p.y}" r="4" class="orb"/><text x="${p.x}" y="${p.y + 10}" class="pname">🔒 ${REP_TIERS[p.frontier!].name}</text></g>`).join('')}
+      ${locked.map(p => `<g class="node locked"><circle cx="${p.x}" cy="${p.y}" r="4" class="orb"/><text x="${labelAt(p, s.port).x}" y="${labelAt(p, s.port).y}" class="pname" ${p.side ? 'style="text-anchor:end"' : ''}>🔒 ${REP_TIERS[p.frontier!].name}</text></g>`).join('')}
       ${E.openPorts(s).map(p => `<g class="node ${p.id === s.port ? 'here' : ''} ${target === p.id ? 'on' : ''} ${p.id !== s.port && !E.canTravel(s, p.id) ? 'off' : ''}" data-p="${p.id}" tabindex="-1">
         <circle cx="${p.x}" cy="${p.y}" r="9" class="hit"/>
         <circle cx="${p.x}" cy="${p.y}" r="${p.id === s.port ? 6 : 5}" fill="url(#pg-${p.id})" class="orb"/>
         ${p.ring ? `<ellipse cx="${p.x}" cy="${p.y}" rx="8" ry="2.2" class="ring"/>` : ''}
-        <text x="${p.x}" y="${p.y + (p.y > 85 || (p.id === s.port && p.y > 12) ? -9 : 11)}" class="pname">${p.id === s.port ? '📍 ' : ''}${E.blockade(s, p.id) ? '🚫 ' : ''}${p.name}</text>
+        <text x="${labelAt(p, s.port).x}" y="${labelAt(p, s.port).y}" class="pname" ${p.side ? 'style="text-anchor:end"' : ''}>${p.id === s.port ? '📍 ' : ''}${E.blockade(s, p.id) ? '🚫 ' : ''}${p.name}</text>
         ${p.id !== s.port ? `<text x="${p.x + 6}" y="${p.y - 5}" class="pnum">${others.indexOf(p) + 1}</text>` : ''}
         ${hints && hints[p.id] && hints[p.id]!.profit > 0 ? (() => { const hx = p.x > 80 ? p.x - 16 : p.x + 16; return `<g class="hint"><rect x="${hx - 7.5}" y="${p.y - 2.8}" width="15" height="5.6" rx="2.8"/><text x="${hx}" y="${p.y + 1.3}">+${short(hints[p.id]!.profit)}</text></g>`; })() : ''}
       </g>`).join('')}
@@ -888,7 +905,7 @@ function showBank() {
       ${[5000, 20000, 100000].filter(n => n <= lim).map(n => `<button class="chip" data-b="${n}">+${fmt(n)}</button>`).join('')}
       <button class="chip" data-b="max" ${lim ? '' : 'disabled'}>Max +${fmt(lim)}</button></div>
     <p class="fine">You can borrow up to ${cr(lim)} more right now.</p><p class="keys">R repays as much as you can</p>
-    ${E.isCareer(s) && s.port === 'nova' && !s.station ? `<h3>🏢 Buy Nova Dock</h3><p class="fine">The station's owners will sell for ${cr(STATION_COST)}. It is the last career goal.</p><button class="btn ${s.cash >= STATION_COST ? 'primary' : ''}" id="station" ${s.cash >= STATION_COST ? '' : 'disabled'}>Buy the station</button>` : ''}
+    ${E.isCareer(s) && s.port === 'nova' && !s.station ? `<h3>🏢 Buy Nova Dock</h3>${(() => { const legend = E.tier(s) >= REP_TIERS.length - 1, ok = legend && s.cash >= STATION_COST; return `<p class="fine">The station's owners will sell for ${cr(STATION_COST)}, but only to a Legend.${legend ? '' : ` You are ${REP_TIERS[E.tier(s)].name}.`} It is the last career goal.</p><button class="btn ${ok ? 'primary' : ''}" id="station" ${ok ? '' : 'disabled'}>${legend ? 'Buy the station' : '🔒 Needs Legend reputation'}</button>`; })()}` : ''}
     <button class="btn ghost" data-close data-autofocus>Done</button>`,
   { keys: e => { if (e.key === 'r' || e.key === 'R') { doRepay('all'); return true; } } });
   document.querySelectorAll<HTMLElement>('[data-r]').forEach(b => b.onclick = () => doRepay(b.dataset.r!));
