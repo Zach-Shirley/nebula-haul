@@ -137,6 +137,8 @@ describe('career mode', () => {
     expect(E.checkGoals(s).map(g => g.id)).toContain('first');
     expect(E.checkGoals(s)).toEqual([]);
     s.port = 'nova'; s.cash = STATION_COST;
+    expect(E.buyStation(s)).toBe(false); // only a Legend may buy it
+    E.gainRep(s, REP_TIERS[REP_TIERS.length - 1].min);
     expect(E.buyStation(s)).toBe(true);
     expect(E.checkGoals(s).map(g => g.id)).toContain('station');
     expect(E.GOALS_CAREER.length).toBeGreaterThanOrEqual(20);
@@ -154,6 +156,30 @@ describe('career mode', () => {
     expect(E.canRescue(s)).toBe(false);
     s.day += 30;
     expect(E.canRescue(s)).toBe(true);
+  });
+
+  it('frontier events: a trade fair lifts every price at its port, a convoy doubles hauler margins', () => {
+    const s = career(3);
+    E.gainRep(s, REP_TIERS[2].min);
+    const before = E.refPrice(s, 'ember', 'gum'), other = E.refPrice(s, 'nova', 'gum');
+    s.events.push({ id: 900, kind: 'fair', port: 'ember', good: null, mult: 1.25, start: s.day, end: s.day + 2, text: '' } as E.GameEvent);
+    expect(E.refPrice(s, 'ember', 'gum')).toBeCloseTo(before * 1.25, 5);
+    expect(E.refPrice(s, 'nova', 'gum')).toBeCloseTo(other, 5);
+    const r = E.bestRoutes(s, 0, 1)[0], base = E.routeDaily(s, 0, r.from, r.to, r.good);
+    s.events.push({ id: 901, kind: 'convoy', port: r.to, good: null, mult: 2, start: s.day, end: s.day + 2, text: '' } as E.GameEvent);
+    expect(E.routeDaily(s, 0, r.from, r.to, r.good) + 400).toBeCloseTo(2 * (base + 400), -1);
+  });
+
+  it('frontier events only appear once a frontier port is open, and only in a career', () => {
+    const seen: E.GameEvent[] = [];
+    const kinds = (s: E.State) => { const k = new Set<string>(); for (let d = 0; d < 300; d++) { E.advanceDay(s); for (const e of s.events) { k.add(e.kind); seen.push(e); } } return k; };
+    const c = career(12); E.gainRep(c, REP_TIERS[3].min);
+    const k = kinds(c);
+    expect(k.has('fair') && k.has('convoy')).toBe(true);
+    for (const e of seen) if (e.kind === 'fair' || e.kind === 'convoy') expect(PORTS.find(p => p.id === e.port)!.frontier).toBeTruthy();
+    const m = E.newGame('marathon', 12); m.maxDays = 400;
+    const km = kinds(m);
+    expect(km.has('fair') || km.has('convoy') || km.has('blockade')).toBe(false);
   });
 
   it('an old v2 save without the new goods still loads and trades', () => {

@@ -10,7 +10,7 @@ export type Stock = Record<GoodId, number>;
 
 export interface GameEvent {
   id: number;
-  kind: 'shortage' | 'glut' | 'boom' | 'bust' | 'raid' | 'calm' | 'soldout' | 'nobuy' | 'blockade';
+  kind: 'shortage' | 'glut' | 'boom' | 'bust' | 'raid' | 'calm' | 'soldout' | 'nobuy' | 'blockade' | 'fair' | 'convoy';
   good: GoodId | null; // null for raid/calm, which change pirate danger instead of prices
   port: PortId | null; // null = the whole galaxy
   mult: number;
@@ -182,6 +182,8 @@ export function eventMult(s: State, port: PortId, g: GoodId, day = s.day): numbe
     if (e.good === g && (e.port === null || e.port === port)) m *= e.mult;
     // a blockaded port cannot ship out what it makes, so it is scarce everywhere else
     else if (e.kind === 'blockade' && e.port !== port && PORT[e.port!].mult[g] < 0.7) m *= e.mult;
+    // a trade fair: every good at that port trades higher
+    else if (e.kind === 'fair' && e.port === port) m *= e.mult;
   }
   return m;
 }
@@ -378,6 +380,7 @@ const CALM_TEXT = [
 export function spawnEvent(s: State, minLead = 0) {
   const active = s.events.filter(e => e.end >= s.day);
   if (active.length >= 4) return;
+  if (isCareer(s) && spawnFrontier(s, active, minLead)) return;
   const roll = rand(s);
   const kind: GameEvent['kind'] = isCareer(s) && tier(s) >= 1 && rand(s) < 0.1 ? 'blockade' : roll < 0.26 ? 'shortage' : roll < 0.46 ? 'glut' : roll < 0.57 ? 'boom' : roll < 0.65 ? 'bust' : roll < 0.75 ? 'soldout' : roll < 0.84 ? 'nobuy' : roll < 0.94 ? 'raid' : 'calm';
   const lane = kind === 'raid' || kind === 'calm' || kind === 'blockade';
@@ -397,11 +400,36 @@ export function spawnEvent(s: State, minLead = 0) {
   s.events.push({ id: s.nextEventId++, kind, good, port, mult, start, end, text });
 }
 
+const FAIR_TEXT = [
+  'The Frontier Trade Fair comes to {p}! Merchants pay extra for everything, and charge extra too.',
+  'Founders\' Day at {p}: the whole station is shopping. Every price is up.',
+  'A rich prospector threw a party at {p}. Everyone is buying everything!',
+];
+const CONVOY_TEXT = [
+  'The Haulers\' Guild runs an escorted convoy through {p}. Haulers on its routes earn double.',
+  'Free docking and an escort at {p} this week: hauler routes there pay twice as much.',
+];
+/** Career frontier events: trade fairs and guild convoys at open frontier ports. */
+function spawnFrontier(s: State, active: GameEvent[], minLead: number): boolean {
+  const front = openPorts(s).filter(p => p.frontier);
+  if (!front.length || rand(s) > 0.22) return false;
+  const kind: GameEvent['kind'] = rand(s) < 0.6 ? 'fair' : 'convoy';
+  const port = pick(s, front).id;
+  if (active.some(e => e.kind === kind) || active.some(e => e.port === port && (e.kind === 'blockade' || e.kind === 'fair' || e.kind === 'convoy'))) return false;
+  const start = s.day + randInt(s, minLead, 2), end = start + randInt(s, 2, 4);
+  const mult = kind === 'fair' ? 1.2 + rand(s) * 0.1 : 2;
+  const text = pick(s, kind === 'fair' ? FAIR_TEXT : CONVOY_TEXT).replace('{p}', PORT[port].name);
+  s.events.push({ id: s.nextEventId++, kind, good: null, port, mult, start, end, text });
+  return true;
+}
+
 /** What a news item means for trading, in a few words: '💎 Glow Crystals at Halo Gardens: sell +60%, can't buy'. */
 export function eventEffect(e: GameEvent): string {
   const where = e.port ? PORT[e.port].name : 'every port';
   if (e.kind === 'raid') return `☠️ More pirates on trips to or from ${where}`;
   if (e.kind === 'calm') return `🛡️ No pirates around ${where}`;
+  if (e.kind === 'fair') return `🎪 Every good at ${where} +${Math.round((e.mult - 1) * 100)}%: sell there`;
+  if (e.kind === 'convoy') return `🚚 Hauler routes to or from ${where} earn ×${e.mult}`;
   if (e.kind === 'blockade') { const made = GOODS.filter(g => PORT[e.port!].mult[g.id] < 0.7).map(g => g.emoji).join(''); return `🚫 Can't fly to ${where} · its ${made} +${Math.round((e.mult - 1) * 100)}% elsewhere`; }
   const g = GOOD[e.good!], pct = Math.round((e.mult - 1) * 100);
   const move = `${pct > 0 ? '+' : '−'}${Math.abs(pct)}%`;
@@ -1046,6 +1074,7 @@ export function gainRep(s: State, n: number) {
 export function unlockText(t: number): string {
   const bits: string[] = [];
   for (const p of PORTS) if (p.frontier === t) bits.push(`${p.name} is open`);
+  if (t === REP_TIERS.length - 1) bits.push('Nova Dock will sell you the station');
   if (t === 1) bits.push('frontier goods on sale');
   for (const sh of SHIPS) if (sh.rep === t && sh.cost) bits.push(`the ${sh.name} for sale`);
   bits.push(`${fleetMax(t)} hauler${fleetMax(t) > 1 ? 's' : ''} allowed`);
@@ -1085,7 +1114,8 @@ export function routeDaily(s: State, type: number, from: PortId, to: PortId, g: 
   if (blockade(s, from) || blockade(s, to) || !tradable(s, g) || !isBulk(g)) return -h.wage;
   const buyU = refPrice(s, from, g) * 1.04, sellU = refPrice(s, to, g) * 0.94;
   const days = 2 * baseDays(from, to); // haulers fly standard engines, there and back
-  return Math.round((sellU - buyU) * h.cap * 0.85 / days  - h.wage);
+  const convoy = s.events.find(e => e.kind === 'convoy' && (e.port === from || e.port === to) && s.day >= e.start && s.day <= e.end);
+  return Math.round((sellU - buyU) * h.cap * 0.85 / days * (convoy?.mult ?? 1) - h.wage);
 }
 /** The best routes for a hauler of this type, from the ports and goods you know. */
 export function bestRoutes(s: State, type: number, n = 5) {
@@ -1173,7 +1203,7 @@ export const GOALS_CAREER: Goal[] = [
   { id: 'fleet6', name: 'Trade Fleet', text: 'Run 6 haulers', check: s => (s.fleet?.length ?? 0) >= 6 },
   { id: 'w1b', name: 'Billionaire', text: 'Be worth 1,000,000,000', check: s => worthOf(s) >= 1e9 },
   { id: 'legend', name: 'Legend', text: 'Reach Legend reputation', check: s => tier(s) >= 6 },
-  { id: 'station', name: 'Station Owner', text: 'Buy Nova Dock station for 2 billion', check: s => !!s.station },
+  { id: 'station', name: 'Station Owner', text: 'As a Legend, buy Nova Dock station for 2 billion', check: s => !!s.station },
 ];
 /** Goals reached since the last check. */
 export function checkGoals(s: State): Goal[] {
@@ -1184,7 +1214,7 @@ export function checkGoals(s: State): Goal[] {
 }
 export const nextGoal = (s: State) => GOALS_CAREER.find(g => !(s.goals ?? []).includes(g.id)) ?? null;
 export function buyStation(s: State): boolean {
-  if (!isCareer(s) || s.station || s.port !== 'nova' || s.cash < STATION_COST || s.travel) return false;
+  if (!isCareer(s) || s.station || s.port !== 'nova' || s.cash < STATION_COST || s.travel || tier(s) < REP_TIERS.length - 1) return false;
   s.cash -= STATION_COST; s.station = true;
   return true;
 }

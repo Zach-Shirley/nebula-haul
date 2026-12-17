@@ -46,6 +46,7 @@ export interface Port {
   ring: boolean;
   mult: Record<GoodId, number>; // < 1 makes it here (cheap), > 1 wants it (pricey)
   frontier?: number; // Career only: the reputation tier that opens it
+  side?: boolean;    // map: draw the name to the left of the planet
 }
 
 export const PORTS: Port[] = [
@@ -120,7 +121,7 @@ PORTS.push(
   },
   {
     id: 'brine', name: 'Brine Deep', blurb: 'A storm-wrapped ocean moon where divers bring up Void Pearls. Rich, wild and full of pirates.', frontier: 4,
-    x: 74, y: 86, danger: 0.28, volatility: 0.15, shipyard: false, bank: false,
+    x: 28, y: 99, side: true, danger: 0.28, volatility: 0.15, shipyard: false, bank: false,
     colors: ['#c9fff1', '#1f9e8f', '#04261f'], ring: true,
     mult: { gum: 1.4, melon: 1.5, ice: 1.0, noodle: 1.6, parts: 1.5, crystal: 1.4, maps: 1.3, cores: 1.5, relics: 1.3, tea: 1.5, silk: 1.6, chips: 1.6, pearls: 0.5 },
   },
@@ -203,8 +204,8 @@ export const REP_TIERS = [
   { min: 150, name: 'Trusted' },
   { min: 400, name: 'Respected' },
   { min: 900, name: 'Renowned' },
-  { min: 1600, name: 'Famous' },
-  { min: 2500, name: 'Legend' },
+  { min: 1500, name: 'Famous' },
+  { min: 2100, name: 'Legend' },
 ];
 export function repTier(rep: number) { let t = 0; REP_TIERS.forEach((r, i) => { if (rep >= r.min) t = i; }); return t; }
 
