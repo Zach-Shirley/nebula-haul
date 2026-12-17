@@ -1016,6 +1016,14 @@ export function isBroke(s: State): boolean {
 }
 /** One emergency tow per run (in a Career, one every 30 days): 5,000 credits, added to your debt. */
 export const canRescue = (s: State) => !s.rescued || (isCareer(s) && s.day - (s.rescuedDay ?? 0) >= 30);
+/** Career: days until Space Rescue can come again. */
+export const rescueIn = (s: State) => canRescue(s) ? 0 : 30 - (s.day - (s.rescuedDay ?? 0));
+/** Career, broke with the rescue on cooldown: wait it out in one go (stops early if your haulers earn you out of it), then call the rescue. */
+export function waitForRescue(s: State): { days: number; rescued: boolean } {
+  let days = 0;
+  while (isCareer(s) && isBroke(s) && !canRescue(s) && wait(s)) days++;
+  return { days, rescued: rescue(s) };
+}
 export function rescue(s: State): boolean {
   if (!canRescue(s) || !isBroke(s)) return false;
   s.rescued = true; s.rescuedDay = s.day; s.cash += 500 * MONEY; s.debt += 500 * MONEY;

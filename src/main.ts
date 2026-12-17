@@ -334,11 +334,16 @@ function render() {
   $('#news').innerHTML = `<h3>📡 Galaxy News</h3>${items.length ? `<ul>${items.slice(0, 5).map(n => `
     <li class="${n.status} ${n.event.kind}"><span class="badge">${n.status === 'rumor' ? `Rumor · in ${n.days}d` : `Now · ${n.days}d left`}</span>${esc(n.text)}<small class="eff ${n.event.good && s.cargo[n.event.good] ? 'mine' : ''}">${E.eventEffect(n.event)}${n.event.good && s.cargo[n.event.good] ? ' · you carry this!' : ''}</small></li>`).join('')}</ul>`
     : '<p class="dim">Quiet day in the galaxy.</p>'}
-    ${E.isBroke(s) ? `<div class="broke"><p>😬 <b>You're out of credits</b> and have nothing to sell.</p><button class="btn primary small" id="rescue">${E.canRescue(s) ? 'Call Space Rescue (+5,000, added to debt)' : E.isCareer(s) ? 'Wait a day' : 'End this run'}</button></div>` : ''}
+    ${E.isBroke(s) ? `<div class="broke"><p>😬 <b>You're out of credits</b> and have nothing to sell.</p><button class="btn primary small" id="rescue">${E.canRescue(s) ? 'Call Space Rescue (+5,000, added to debt)' : E.isCareer(s) ? `Wait ${E.rescueIn(s)} day${E.rescueIn(s) > 1 ? 's' : ''} for Space Rescue` : 'End this run'}</button></div>` : ''}
     ${left <= 3 && !E.isCareer(s) ? `<p class="warnline">${left === 0 ? '🏁 Last day! Sell up, then finish your run.' : `⏳ ${left} day${left > 1 ? 's' : ''} left. Anything still in your hold is sold for you at the end.`}</p>` : ''}`;
 
   $('#rescue')?.addEventListener('click', () => {
-    if (!E.canRescue(s)) { if (E.isCareer(s)) doWait(); else confirmFinish(); return; }
+    if (!E.canRescue(s)) {
+      if (!E.isCareer(s)) { confirmFinish(); return; }
+      const r = E.waitForRescue(s); sfx(r.rescued ? 'cash' : 'click'); render();
+      toast(r.rescued ? `You wait ${r.days} day${r.days > 1 ? 's' : ''}, then Space Rescue tows you a 5,000 credit loan.` : `You wait ${r.days} day${r.days > 1 ? 's' : ''}. Your haulers earned you enough to trade again.`, 'good');
+      return;
+    }
     E.rescue(s); sfx('cash'); render(); toast('Space Rescue tows you a 5,000 credit loan. Spend it wisely!', 'good');
   });
   renderMarket();
@@ -348,7 +353,7 @@ function render() {
     ${last
       ? `<button class="act primary" id="a-finish"><span>🏁</span>Finish run</button>`
       : `<button class="act primary" id="a-travel"><span>🚀</span>Travel<kbd>T</kbd></button>`}
-    <button class="act" id="a-wait" ${last ? 'disabled' : ''}><span>⏭️</span>Wait 1 day<kbd>W</kbd></button>
+    <button class="act" id="a-wait" aria-label="Wait 1 day" ${last ? 'disabled' : ''}><span>⏭️</span>Wait<i class="wide"> 1 day</i><kbd>W</kbd></button>
     <button class="act" id="a-yard" ${p.shipyard ? '' : 'data-off'}><span>🛠️</span>Shipyard<kbd>Y</kbd></button>
     <button class="act" id="a-bank" ${p.bank ? '' : 'data-off'}><span>🏦</span>Bank<kbd>L</kbd></button>
     <button class="act" id="a-store"><span>📦</span>Storage<kbd>H</kbd></button>

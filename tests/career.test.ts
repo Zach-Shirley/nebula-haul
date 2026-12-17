@@ -308,6 +308,15 @@ describe('career mode', () => {
     expect(s.cargo.silk).toBe(11); expect(s.cash).toBeLessThan(cash);
   });
 
+  it('broke with the rescue on cooldown, one tap waits it out and calls Space Rescue', () => {
+    const b = career(61); for (let d = 0; d < 40; d++) E.advanceDay(b);
+    b.port = 'rust'; b.cash = 0; b.debt = 3000; for (const g of Object.keys(b.cargo)) (b.cargo as any)[g] = 0;
+    b.rescued = true; b.rescuedDay = b.day - 3;
+    expect(E.isBroke(b)).toBe(true); expect(E.rescueIn(b)).toBe(27);
+    const d0 = b.day, r = E.waitForRescue(b);
+    expect(r).toEqual({ days: 27, rescued: true }); expect(b.day).toBe(d0 + 27); expect(b.cash).toBe(5000);
+  });
+
   it('an unclaimed bounty lapses on its due day', () => {
     const s = career(22); E.gainRep(s, REP_TIERS[2].min);
     s.bounty = { name: 'X', port: 'moss', strength: 5, reward: 1, rep: 1, due: s.day + 1 };
