@@ -469,6 +469,7 @@ function labelAt(p: (typeof PORTS)[number], here: PortId) {
   if (p.side) return { x: p.x - 7, y: p.y + 1.5 };
   return { x: p.x, y: p.y + (p.y > 85 || (p.id === here && p.y > 12) ? -9 : 11) };
 }
+let keyAt: (p: (typeof PORTS)[number]) => { x: number; y: number } = p => ({ x: p.x + 6, y: p.y - 5 });
 function showMap(initial?: PortId) {
   const s = S!;
   let target: PortId | null = initial ?? null;
@@ -502,6 +503,14 @@ function showMap(initial?: PortId) {
           <g class="dlabel ${target === p.id ? 'on' : ''}"><rect x="${mx - 5}" y="${my - 3.4}" width="10" height="6.8" rx="3.4"/><text x="${mx}" y="${my + 1.6}">${d}d</text></g>`;
       }).join('')}
       ${locked.map(p => `<g class="node locked"><circle cx="${p.x}" cy="${p.y}" r="4" class="orb"/><text x="${labelAt(p, s.port).x}" y="${labelAt(p, s.port).y}" class="pname" ${p.side ? 'style="text-anchor:end"' : ''}>🔒 ${REP_TIERS[p.frontier!].name}</text></g>`).join('')}
+      ${(() => { keyAt = (p: (typeof PORTS)[number]) => {
+        // the keyboard number goes in the corner with the most room from every planet, name and day chip
+        const boxes = E.worldPorts(s).map(q => { const l = labelAt(q, s.port), hw = q.name.length * 1.05 + (q.id === s.port || (q.id === 'nova' && s.station) ? 3 : 0); return { x: q.side ? l.x - hw : l.x, y: l.y - 1.5, hw, hh: 2.6 }; });
+        const room = (c: { x: number; y: number }) => Math.min(...E.worldPorts(s).filter(q => q.id !== p.id).map(q => Math.hypot(c.x - q.x, c.y - q.y) - 7),
+          ...boxes.map(b => Math.max(Math.abs(c.x - b.x) - b.hw - 1.5, Math.abs(c.y - b.y) - b.hh - 1.8)), ...chips.map(o => Math.max(Math.abs(c.x - o.x) - 6.5, Math.abs(c.y - o.y) - 4.8)));
+        const spots = [[6, -5], [-7, -5], [7, 1.5], [-8, 1.5], [0, -8], [6, 7], [-7, 7]].map(([dx, dy]) => ({ x: p.x + dx, y: p.y + dy }));
+        return spots.find(c => room(c) >= 0) ?? spots.reduce((best, c) => room(c) > room(best) ? c : best);
+      }; return ''; })()}
       ${E.openPorts(s).map(p => `<g class="node ${p.id === s.port ? 'here' : ''} ${target === p.id ? 'on' : ''} ${p.id !== s.port && !E.canTravel(s, p.id) ? 'off' : ''}" data-p="${p.id}" tabindex="-1">
         <circle cx="${p.x}" cy="${p.y}" r="9" class="hit"/>
         ${p.id === s.port ? `<circle cx="${p.x}" cy="${p.y}" r="6" class="halo"/>` : ''}
@@ -509,7 +518,7 @@ function showMap(initial?: PortId) {
         ${p.ring ? `<ellipse cx="${p.x}" cy="${p.y}" rx="8" ry="2.2" class="ring"/>` : ''}
         ${p.id === 'nova' && s.station ? `<circle cx="${p.x}" cy="${p.y}" r="${8 + E.modulesBuilt(s) * 0.25}" class="owned"/>` : ''}
         <text x="${labelAt(p, s.port).x}" y="${labelAt(p, s.port).y}" class="pname" ${p.side ? 'style="text-anchor:end"' : ''}>${p.id === s.port ? '📍 ' : ''}${E.blockade(s, p.id) ? '🚫 ' : ''}${s.bounty?.port === p.id ? '🎯 ' : ''}${p.id === 'nova' && s.station ? '👑 ' : ''}${p.name}</text>
-        ${p.id !== s.port ? `<text x="${p.x + 6}" y="${p.y - 5}" class="pnum">${others.indexOf(p) + 1}</text>` : ''}
+        ${p.id !== s.port ? (() => { const k = keyAt(p); return `<text x="${k.x}" y="${k.y}" class="pnum">${others.indexOf(p) + 1}</text>`; })() : ''}
         ${hints && hints[p.id] && hints[p.id]!.profit > 0 ? (() => { const hx = p.x > 80 ? p.x - 16 : p.x + 16; return `<g class="hint"><rect x="${hx - 7.5}" y="${p.y - 2.8}" width="15" height="5.6" rx="2.8"/><text x="${hx}" y="${p.y + 1.3}">+${short(hints[p.id]!.profit)}</text></g>`; })() : ''}
       </g>`).join('')}
     </svg>`;
@@ -877,8 +886,8 @@ function shipClasses(s: E.State) {
   return `<h3>Ships <small class="dim">trade-in for your ${SHIPS[cur].name}: ${cr(E.tradeIn(s))}</small></h3><div class="ships">${SHIPS.map((sh, i) => {
     const why = E.canBuyShip(s, i), mine = i === cur;
     const stats = `${sh.hold} crates${sh.speed > 0 ? ' · faster' : sh.speed < 0 ? ' · slower' : ''}${sh.armor ? ` · armor ${sh.armor}` : ''}`;
-    return `<div class="shipc ${mine ? 'mine' : ''} ${why && !mine ? 'no' : ''}"><div class="shipc-art">${shipArt(hullLook(i), { flame: false })}</div><div><b>${sh.name}</b><small>${stats}</small><small class="dim">${sh.blurb}</small></div>
-      ${mine ? '<span class="maxed">Yours</span>' : i < cur ? '' : why && why.startsWith('Needs') ? `<span class="locked">🔒 ${why.replace('Needs ', '')}</span>` : `<button class="btn ${why ? '' : 'primary'} small" data-ship="${i}" ${why ? 'disabled' : ''} title="${why ?? ''}">${cr(E.shipPrice(s, i))}</button>`}</div>`;
+    return `<div class="shipc ${mine ? 'mine' : ''} ${why && !mine ? 'no' : ''}"><div class="shipc-art">${shipArt(hullLook(i), { flame: false })}</div><div><b>${sh.name}</b><small>${stats}</small></div>
+      ${mine ? '<span class="maxed">Yours</span>' : i < cur ? '<span></span>' : why && why.startsWith('Needs') ? `<span class="locked">🔒 ${why.replace('Needs ', '')}</span>` : `<button class="btn ${why ? '' : 'primary'} small" data-ship="${i}" ${why ? 'disabled' : ''} title="${why ?? ''}">${cr(E.shipPrice(s, i))}</button>`}<small class="dim shipc-blurb">${sh.blurb}</small></div>`;
   }).join('')}</div>`;
 }
 
