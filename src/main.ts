@@ -479,7 +479,11 @@ function showMap(initial?: PortId) {
     const here = PORT[s.port];
     const hints = E.level(s, 'computer') ? E.bestTrades(s) : null;
     const svg = `<svg viewBox="-8 -6 116 112" class="starmap" role="img" aria-label="Star map">
-      <defs>${PORTS.map(p => `<radialGradient id="pg-${p.id}" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="${p.colors[0]}"/><stop offset=".55" stop-color="${p.colors[1]}"/><stop offset="1" stop-color="${p.colors[2]}"/></radialGradient>`).join('')}</defs>
+      <defs>${PORTS.map(p => `<radialGradient id="pg-${p.id}" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="${p.colors[0]}"/><stop offset=".55" stop-color="${p.colors[1]}"/><stop offset="1" stop-color="${p.colors[2]}"/></radialGradient>`).join('')}
+        <radialGradient id="neb-a"><stop offset="0" stop-color="#9b5cff" stop-opacity=".22"/><stop offset="1" stop-color="#9b5cff" stop-opacity="0"/></radialGradient>
+        <radialGradient id="neb-b"><stop offset="0" stop-color="#4de1ff" stop-opacity=".14"/><stop offset="1" stop-color="#4de1ff" stop-opacity="0"/></radialGradient></defs>
+      ${MAP_SKY}
+      ${haulLanes(s)}
       ${(chips.length = 0, others).map(p => {
         const ok = E.canTravel(s, p.id), d = E.travelDays(s, p.id);
         // nearer the destination, clear of your own port's label; slide along the line if a port or its name is in the way
@@ -500,6 +504,7 @@ function showMap(initial?: PortId) {
       ${locked.map(p => `<g class="node locked"><circle cx="${p.x}" cy="${p.y}" r="4" class="orb"/><text x="${labelAt(p, s.port).x}" y="${labelAt(p, s.port).y}" class="pname" ${p.side ? 'style="text-anchor:end"' : ''}>🔒 ${REP_TIERS[p.frontier!].name}</text></g>`).join('')}
       ${E.openPorts(s).map(p => `<g class="node ${p.id === s.port ? 'here' : ''} ${target === p.id ? 'on' : ''} ${p.id !== s.port && !E.canTravel(s, p.id) ? 'off' : ''}" data-p="${p.id}" tabindex="-1">
         <circle cx="${p.x}" cy="${p.y}" r="9" class="hit"/>
+        ${p.id === s.port ? `<circle cx="${p.x}" cy="${p.y}" r="6" class="halo"/>` : ''}
         <circle cx="${p.x}" cy="${p.y}" r="${p.id === s.port ? 6 : 5}" fill="url(#pg-${p.id})" class="orb"/>
         ${p.ring ? `<ellipse cx="${p.x}" cy="${p.y}" rx="8" ry="2.2" class="ring"/>` : ''}
         ${p.id === 'nova' && s.station ? `<circle cx="${p.x}" cy="${p.y}" r="${8 + E.modulesBuilt(s) * 0.25}" class="owned"/>` : ''}
@@ -636,7 +641,7 @@ function showEncounter() {
   const [icon, title, text] = e.kind === 'pirates' && e.boss ? ['🎯', `${e.boss}!`, `The wanted captain ${e.boss} blocks the lane, cannons glowing. Beat them in a fight to collect the bounty.`] : ENC_ART[e.kind];
   const scary = e.kind === 'pirates' || e.kind === 'storm' || e.kind === 'asteroids';
   sfx(scary ? 'alarm' : 'good');
-  const extra = e.kind === 'pirates' ? `<p class="dim">Pirate strength ${'💀'.repeat(e.strength)}</p>${s.engine + s.shields < 2 ? '<p class="tip">Tip: paying is the safe choice. Engine and shield upgrades at a shipyard boost your odds of escaping or winning.</p>' : ''}` : e.kind === 'trader' ? `<p class="dim">Selling ${e.qty} ${GOOD[e.good].emoji} ${GOOD[e.good].name}</p>`
+  const extra = e.kind === 'pirates' ? `<p class="dim">Pirate strength ${'💀'.repeat(e.strength)}</p>${e.boss && s.bounty?.name === e.boss ? `<p class="tip">🎯 This is the captain you are hunting. Win to collect ${cr(s.bounty.reward)}. Losing only costs repairs, and paying keeps you safe but the hunt goes on.</p>` : s.engine + s.shields < 2 ? '<p class="tip">Tip: paying is the safe choice. Engine and shield upgrades at a shipyard boost your odds of escaping or winning.</p>' : ''}` : e.kind === 'trader' ? `<p class="dim">Selling ${e.qty} ${GOOD[e.good].emoji} ${GOOD[e.good].name}</p>`
     : e.kind === 'derelict' && !E.level(s, 'scanner') ? '<p class="tip">Shields and a Trade Scanner make boarding safer.</p>'
     : e.kind === 'asteroids' && !s.engine ? '<p class="tip">Better engines and an Afterburner make the run safer.</p>' : '';
   const choices = E.encounterChoices(s);
@@ -848,13 +853,31 @@ function showShipyard() {
   }
 }
 
+/** The map's sky: fixed faint stars and two nebula clouds, the same every time. */
+const MAP_SKY = (() => {
+  let r = 7; const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+  const stars = Array.from({ length: 70 }, (_, i) => `<circle cx="${(rnd() * 116 - 8).toFixed(1)}" cy="${(rnd() * 112 - 6).toFixed(1)}" r="${(0.15 + rnd() * 0.35).toFixed(2)}" class="star${i % 7 === 0 ? ' tw' : ''}" style="--d:${(rnd() * 4).toFixed(1)}s"/>`).join('');
+  return `<g class="sky" aria-hidden="true"><ellipse cx="22" cy="70" rx="34" ry="22" fill="url(#neb-a)"/><ellipse cx="78" cy="26" rx="30" ry="20" fill="url(#neb-b)"/>${stars}</g>`;
+})();
+/** Career: your haulers' routes as gold lanes on the map. */
+function haulLanes(s: E.State) {
+  const seen = new Set<string>();
+  return (s.fleet ?? []).map(h => {
+    const k = [h.from, h.to].sort().join('-');
+    if (seen.has(k)) return ''; seen.add(k);
+    const a = PORT[h.from], b = PORT[h.to];
+    return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" class="lane"/>`;
+  }).join('');
+}
+/** How a hull class looks in the shipyard: bigger hold, more engine, more armor as you go up. */
+const hullLook = (i: number): ShipLook => ({ hold: Math.min(5, Math.round(i * 5 / (SHIPS.length - 1))), engine: SHIPS[i].speed > 0 ? 2 : SHIPS[i].speed < 0 ? 0 : 1, shields: Math.min(3, SHIPS[i].armor), turret: i >= 5 ? 1 : 0, decoys: 0, afterburner: SHIPS[i].speed > 0 && i >= 3 ? 1 : 0, scanner: 0, computer: 0, freighter: 0 });
 /** Career: hulls for sale. You trade your old one in for half what it cost. */
 function shipClasses(s: E.State) {
   const cur = s.ship ?? 0;
   return `<h3>Ships <small class="dim">trade-in for your ${SHIPS[cur].name}: ${cr(E.tradeIn(s))}</small></h3><div class="ships">${SHIPS.map((sh, i) => {
     const why = E.canBuyShip(s, i), mine = i === cur;
     const stats = `${sh.hold} crates${sh.speed > 0 ? ' · faster' : sh.speed < 0 ? ' · slower' : ''}${sh.armor ? ` · armor ${sh.armor}` : ''}`;
-    return `<div class="shipc ${mine ? 'mine' : ''} ${why && !mine ? 'no' : ''}"><div><b>${sh.name}</b><small>${stats}</small><small class="dim">${sh.blurb}</small></div>
+    return `<div class="shipc ${mine ? 'mine' : ''} ${why && !mine ? 'no' : ''}"><div class="shipc-art">${shipArt(hullLook(i), { flame: false })}</div><div><b>${sh.name}</b><small>${stats}</small><small class="dim">${sh.blurb}</small></div>
       ${mine ? '<span class="maxed">Yours</span>' : i < cur ? '' : why && why.startsWith('Needs') ? `<span class="locked">🔒 ${why.replace('Needs ', '')}</span>` : `<button class="btn ${why ? '' : 'primary'} small" data-ship="${i}" ${why ? 'disabled' : ''} title="${why ?? ''}">${cr(E.shipPrice(s, i))}</button>`}</div>`;
   }).join('')}</div>`;
 }

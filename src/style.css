@@ -223,6 +223,14 @@ input[type=range] { width: 100%; accent-color: var(--violet); height: 32px; }
 @media (min-width: 820px) { .map-body { grid-template-columns: 1.1fr 1fr; align-items: start; } }
 .starmap { width: 100%; max-height: 52dvh; aspect-ratio: 1; display: block; background: radial-gradient(circle at 50% 50%, rgba(155,92,255,.12), transparent 70%); border-radius: 20px; }
 @media (max-width: 560px) { .starmap { max-height: 40dvh; } }
+.sky .star { fill: #fff; opacity: .45; pointer-events: none; }
+.sky .star.tw { animation: twinkle 3.6s ease-in-out infinite; animation-delay: var(--d); }
+@keyframes twinkle { 50% { opacity: .08; } }
+.lane { stroke: #ffd36b; stroke-width: .7; stroke-dasharray: 2 2.4; opacity: .55; animation: lane-flow 2.4s linear infinite; pointer-events: none; }
+@keyframes lane-flow { to { stroke-dashoffset: -8.8; } }
+.node .halo { fill: none; stroke: #fff; stroke-width: .5; opacity: 0; pointer-events: none; animation: halo 2.6s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes halo { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(2.1); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .sky .star.tw, .lane, .node .halo { animation: none; } }
 .route { stroke: rgba(160,170,255,.25); stroke-width: .5; stroke-dasharray: 1.5 1.5; }
 .route.on { stroke: var(--cyan); stroke-width: .9; stroke-dasharray: none; filter: drop-shadow(0 0 1.5px var(--cyan)); }
 .route.off { opacity: .3; }
@@ -571,6 +579,10 @@ body:has(.travel.show:not(.fade)) .game { opacity: 0; pointer-events: none; }
 .ships { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
 .shipc { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 16px; background: rgba(255,255,255,.05); border: 1px solid var(--line); }
 .shipc > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.shipc > div:nth-child(2) { flex: 1; }
+.shipc-art { flex: 0 0 92px; align-items: center; justify-content: center; }
+.shipc-art svg { width: min(92px, calc(var(--ship-w) * .44px)); height: auto; overflow: visible; }
+.shipc.mine .shipc-art svg { filter: drop-shadow(0 0 6px rgba(77,225,255,.55)); }
 .shipc.mine { border-color: rgba(255, 207, 92, .55); background: rgba(255, 207, 92, .08); }
 .shipc.no { opacity: .62; }
 .goals { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 6px; }
