@@ -369,11 +369,22 @@ function render() {
   save();
 }
 
+/** Until the first trip: what to do, in order. Points at the map's ⭐ line rather than giving the answer away. */
+function firstTrip(s: NonNullable<typeof S>) {
+  if (s.stats.trips > 0) return '';
+  const loaded = E.tradeGoods(s).some(g => s.cargo[g.id] - E.jobCargo(s, g.id) > 0);
+  return `<div class="first-trip"><b>🧭 Your first trip</b>${loaded
+    ? `<p>Cargo aboard. Open the star map, tap the port you picked and press <b>Launch</b>. Sell there for more than you paid.</p>`
+    : `<p>Open the star map and tap a port. Its <b>⭐ line</b> names the good it pays most for. Close the map, <b>Buy</b> that good here, then fly there and sell it.</p>`}
+    <button class="btn" id="ft-map">🚀 Open the star map</button></div>`;
+}
+
 function renderMarket() {
   const s = S!;
   const ev = (g: GoodId) => s.events.find(e => e.good === g && (e.port === s.port || e.port === null) && s.day >= e.start && s.day <= e.end);
   $('#market').innerHTML = `
     <div class="market-head"><h3>Market</h3><small>Prices are set for today. Shops buy back for less than they sell, so sell at a port that pays more.</small></div>
+    ${firstTrip(s)}
     <div class="rows">${E.tradeGoods(s).map(g => {
       const own = s.cargo[g.id], b = E.buyPrice(s, g.id), sp = E.sellPrice(s, g.id), tr = E.trend(s, g.id), e = ev(g.id);
       const pl = own ? (sp >= s.paid[g.id] ? 'up' : 'down') : '';
@@ -392,6 +403,7 @@ function renderMarket() {
     sel = r.dataset.g as GoodId; renderMarket();
   });
   $('#market').querySelectorAll<HTMLElement>('[data-buy]').forEach(b => b.onclick = () => { sel = b.dataset.buy as GoodId; showTrade('buy', sel); });
+  $('#ft-map')?.addEventListener('click', () => { sfx('click'); showMap(); });
   $('#market').querySelectorAll<HTMLElement>('[data-sell]').forEach(b => b.onclick = () => { sel = b.dataset.sell as GoodId; showTrade('sell', sel); });
 }
 

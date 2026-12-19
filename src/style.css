@@ -621,3 +621,8 @@ body:has(.travel.show:not(.fade)) .game { opacity: 0; pointer-events: none; }
 .hbars { display: flex; align-items: flex-end; gap: 2px; height: 22px; margin: 4px 0 2px; max-width: 180px; }
 .hbars i { flex: 1; min-width: 3px; border-radius: 2px 2px 0 0; background: var(--green, #62e6a0); opacity: .8; }
 .hbars i.neg { background: var(--red, #ff6b7d); }
+
+/* First-trip guide: shown above the market until the first trip */
+.first-trip { margin: 0 4px 12px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(255, 214, 102, .45); background: rgba(255, 214, 102, .08); }
+.first-trip p { margin: 6px 0 10px; color: var(--dim); line-height: 1.4; }
+.first-trip p b { color: inherit; }
