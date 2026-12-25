@@ -626,3 +626,10 @@ body:has(.travel.show:not(.fade)) .game { opacity: 0; pointer-events: none; }
 .first-trip { margin: 0 4px 12px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(255, 214, 102, .45); background: rgba(255, 214, 102, .08); }
 .first-trip p { margin: 6px 0 10px; color: var(--dim); line-height: 1.4; }
 .first-trip p b { color: inherit; }
+
+/* Phones on their side: a smaller title, so the start button is on screen */
+@media (max-height: 500px) and (orientation: landscape) {
+  section.title { justify-content: flex-start; gap: 10px; padding-top: 16px; }
+  section.title .title-art { display: none; }
+  section.title .logo { font-size: 38px; }
+}
