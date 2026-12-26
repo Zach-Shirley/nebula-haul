@@ -2,7 +2,7 @@
 import {
   GOODS, GOOD, GOOD_IDS, PORTS, PORT, HOLD_LEVELS, HOLD_COSTS, ENGINE_DAYS, ENGINE_COSTS, SHIELD_COSTS, SCANNER_COSTS, DECOY_COSTS, TURRET_COSTS, AFTERBURNER_COSTS, COMPUTER_COSTS,
   WAREHOUSE_COST, WAREHOUSE_SPACE, INTEREST, START_CASH, START_DEBT, MODES, FREIGHTERS, MONEY,
-  REP_TIERS, repTier, SHIPS, HAULERS, OFFLINE_CAP_HOURS, STATION_COST, MODULES, type ModuleId,
+  REP_TIERS, repTier, SHIPS, HAULERS, OFFLINE_CAP_HOURS, STATION_COST, MODULES, dailyKey, dailySeed, type ModuleId,
   type GoodId, type PortId, type ModeId, type Port, type Good,
 } from './data';
 
@@ -82,6 +82,7 @@ export interface State {
   nextContractId?: number;
   expired?: string[];       // jobs that ran out, shown once then cleared
   notes?: string[];         // other one-off warnings for the screen, e.g. a fee that went on your loan
+  dailyKey?: string;        // Daily Run: the day it was started, so finishing after midnight still counts for that day
   // ----- Career only -----
   rep?: number;             // reputation points
   ship?: number;            // index into SHIPS
@@ -157,6 +158,13 @@ export function newGame(mode: ModeId, seed = (Math.random() * 2 ** 31) | 0): Sta
   ensureOffers(s);
   return s;
 }
+
+/** A Daily Run remembers the day it was started. */
+export function newDaily(key = dailyKey()): State {
+  return Object.assign(newGame('daily', dailySeed(key)), { dailyKey: key });
+}
+/** The day a Daily Run counts for. Saves from before the day was kept use today. */
+export const dailyKeyOf = (s: State) => (s.mode === 'daily' ? s.dailyKey ?? dailyKey() : undefined);
 
 /** Bring an older save up to date (new ports added in v1.1). */
 export function migrate(s: State): State {

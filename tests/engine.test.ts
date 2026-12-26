@@ -275,6 +275,16 @@ describe('daily run', () => {
     expect(a.events).toEqual(b.events);
     expect(JSON.stringify(a.jitter)).not.toBe(JSON.stringify(c.jitter));
   });
+  it('a run finished after midnight counts for the day it started, and older saves still load', async () => {
+    const { dailyKey, dailySeed } = await import('../src/data');
+    const s = E.migrate(JSON.parse(JSON.stringify(E.newDaily('2026-12-04'))));
+    expect(s.seed).toBe(dailySeed('2026-12-04'));
+    E.finish(s);
+    expect(E.dailyKeyOf(s)).toBe('2026-12-04');
+    const old = E.migrate(JSON.parse(JSON.stringify(E.newGame('daily', 7))));
+    expect(E.dailyKeyOf(old)).toBe(dailyKey());
+    expect(E.dailyKeyOf(E.newGame('classic', 7))).toBeUndefined();
+  });
 });
 
 describe('contracts', () => {

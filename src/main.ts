@@ -7,7 +7,7 @@ import { shipArt, type ShipLook } from './shipArt';
 import * as E from './engine';
 import {
   GOODS, GOOD, PORTS, PORT, MODES, HOLD_LEVELS, ENGINE_LEVELS, ENGINE_DAYS, WAREHOUSE_COST, WAREHOUSE_SPACE, INTEREST, FREIGHTERS,
-  GOALS, starsFor, rankFor, dailyKey, dailySeed, RUN_MODES, SHIPS, HAULERS, REP_TIERS, STATION_COST, OFFLINE_CAP_HOURS, MODULES, type GoodId, type PortId, type ModeId,
+  GOALS, starsFor, rankFor, dailyKey, RUN_MODES, SHIPS, HAULERS, REP_TIERS, STATION_COST, OFFLINE_CAP_HOURS, MODULES, type GoodId, type PortId, type ModeId,
 } from './data';
 import { unlock, sfx, setMusic, setSfx } from './audio';
 import { startStars } from './stars';
@@ -36,7 +36,7 @@ function loadCareer(): E.State | null {
   const s = readJSON<E.State | null>(CAREER_KEY, null);
   return s && s.v === 2 && s.mode === 'career' ? E.migrate(s) : null;
 }
-const todayLabel = () => new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+const todayLabel = (key?: string) => (key ? new Date(`${key}T12:00`) : new Date()).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 const starStr = (n: number) => '★'.repeat(n) + '☆'.repeat(3 - n);
 const scores = () => readJSON<Record<string, ScoreRow[]>>(SCORE_KEY, {});
 
@@ -226,7 +226,7 @@ document.addEventListener('visibilitychange', () => {
 });
 function startRun(mode: ModeId) {
   unlock(); sfx('click');
-  const go = () => { S = E.newGame(mode, mode === 'daily' ? dailySeed() : undefined); save(); enterGame(); if (!settings.seenHow) { settings.seenHow = true; saveSettings(); showHow(); } };
+  const go = () => { S = mode === 'daily' ? E.newDaily() : E.newGame(mode); save(); enterGame(); if (!settings.seenHow) { settings.seenHow = true; saveSettings(); showHow(); } };
   if (loadSave()) {
     openModal(`<h2>Start a new run?</h2><p class="tag">Your saved run will be lost.</p>
       <div class="stack"><button class="btn primary" id="yes" data-autofocus>Start new run</button><button class="btn" data-close>Keep my save</button></div>`,
@@ -1104,7 +1104,8 @@ function endRun() {
   const all = scores();
   const list = all[s.mode] ?? [];
   const stars = starsFor(s.mode, sc.total);
-  const row: ScoreRow = { score: sc.total, rank, stars, daily: s.mode === 'daily' ? dailyKey() : undefined, date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) };
+  const daily = E.dailyKeyOf(s);
+  const row: ScoreRow = { score: sc.total, rank, stars, daily, date: todayLabel(daily) };
   if (sc.total > 0) list.push(row);
   list.sort((a, b) => b.score - a.score);
   const place = list.indexOf(row);
@@ -1115,7 +1116,7 @@ function endRun() {
   const best = place === 0;
   const bdg = E.badges(s);
   openModal(`<div class="end">
-    <small class="eyebrow">${MODES[s.mode].name} · ${s.mode === 'daily' ? todayLabel() : `${s.maxDays} days`}</small>
+    <small class="eyebrow">${MODES[s.mode].name} · ${daily ? todayLabel(daily) : `${s.maxDays} days`}</small>
     <h2>${best ? '🏆 New high score!' : sc.total > 0 ? 'Run complete!' : 'Ouch! In the red'}</h2>
     <div class="final">${cr(sc.total)}</div>
     <div class="stars big">${starStr(stars)}</div>
