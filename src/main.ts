@@ -22,9 +22,10 @@ const saveSettings = () => writeJSON(SET_KEY, settings);
 setMusic(settings.music); setSfx(settings.sfx);
 
 let S: E.State | null = null;
+let awayDue = false; // hours away are waiting to be paid, so saving must not reset the clock
 function save() {
   if (!S || S.over) return;
-  if (E.isCareer(S)) { S.lastSeen = Date.now(); writeJSON(CAREER_KEY, S); } else writeJSON(SAVE_KEY, S);
+  if (E.isCareer(S)) { if (!awayDue) S.lastSeen = Date.now(); writeJSON(CAREER_KEY, S); } else writeJSON(SAVE_KEY, S);
 }
 function loadSave(): E.State | null {
   const s = readJSON<E.State | null>(SAVE_KEY, null);
@@ -122,12 +123,13 @@ function closeModal() {
   m.className = 'modal';
   m.innerHTML = '';
   modalKeys = null; modalClose = null;
+  if (awayDue) setTimeout(collectAway);
 }
 const modalOpen = () => $('#modal').classList.contains('show');
 
 // ---------- Title ----------
 function showTitle() {
-  S = null;
+  S = null; awayDue = false;
   closeModal();
   document.querySelectorAll('.confetti').forEach(c => c.remove());
   const saved = loadSave(), career = loadCareer();
@@ -164,7 +166,7 @@ function showTitle() {
     <p class="fine">A fictional space economy. No real money, ever.</p>
   </section>`;
   $('#continue')?.addEventListener('click', () => { unlock(); sfx('click'); S = saved; enterGame(); resumeTrip(); });
-  $('#career-go')?.addEventListener('click', () => { unlock(); sfx('click'); S = career; const away = E.offlineHaul(S!); enterGame(); resumeTrip(); if (away) welcomeBack(away); });
+  $('#career-go')?.addEventListener('click', () => { unlock(); sfx('click'); S = career; const away = E.offlineHaul(S!); enterGame(); if (away) welcomeBack(away, resumeTrip); else resumeTrip(); });
   $('#career-new')?.addEventListener('click', () => startCareer(!!career));
   app.querySelectorAll<HTMLElement>('[data-mode]').forEach(b => b.onclick = () => startRun(b.dataset.mode as ModeId));
   $('#how').onclick = () => { unlock(); sfx('click'); showHow(); };
@@ -203,13 +205,25 @@ function stationModules(s: E.State) {
       return `<div class="offer ${why && c != null ? 'warn' : ''}"><div><span><b>${m.icon} ${m.name}</b> · level ${lv}/3</span><small>${m.text}</small>${c != null ? `<small>Next: ${now}</small>` : ''}</div>
       ${c == null ? '<span class="pos">✔ Max</span>' : `<button class="btn ${why ? '' : 'primary'} small" data-mod="${m.id}" ${why ? 'disabled' : ''}>${short(c)}</button>`}</div>`; }).join('')}</div>`;
 }
-function welcomeBack(a: { hours: number; days: number; earned: number; rent?: number }) {
+function welcomeBack(a: { hours: number; days: number; earned: number; rent?: number }, onClose?: () => void) {
   openModal(`<h2>Welcome back, captain</h2>
     <p class="tag">You were away ${a.hours} hour${a.hours > 1 ? 's' : ''}. ${S?.fleet?.length ? 'Your haulers flew' : 'Nova Dock collected'} ${a.days} day${a.days > 1 ? 's' : ''} of ${S?.fleet?.length ? 'runs' : 'docking rent'}${a.hours > a.days ? ` (the most that counts while you are away is ${OFFLINE_CAP_HOURS})` : ''}.${a.rent && S?.fleet?.length ? ` That includes ${cr(a.rent)} of docking rent.` : ''}</p>
     <div class="big-num ${a.earned >= 0 ? 'pos' : 'neg'}">${a.earned >= 0 ? '+' : '−'}${cr(Math.abs(a.earned))}</div>
-    <button class="btn primary big" data-close data-autofocus>Back to work</button>`);
+    <button class="btn primary big" data-close data-autofocus>Back to work</button>`, { onClose });
   sfx(a.earned >= 0 ? 'cash' : 'error');
 }
+/** Pay for hours away with the tab left open. Waits for any open window or trip to finish first. */
+function collectAway() {
+  if (!awayDue || !S || S.travel || modalOpen()) return;
+  awayDue = false;
+  const away = E.offlineHaul(S);
+  if (away) { render(); welcomeBack(away); }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !S || !E.isCareer(S) || !S.lastSeen || Date.now() - S.lastSeen < 3.6e6) return;
+  awayDue = true;
+  collectAway();
+});
 function startRun(mode: ModeId) {
   unlock(); sfx('click');
   const go = () => { S = E.newGame(mode, mode === 'daily' ? dailySeed() : undefined); save(); enterGame(); if (!settings.seenHow) { settings.seenHow = true; saveSettings(); showHow(); } };
@@ -648,6 +662,7 @@ function finishTrip() {
   ov.classList.add('fade');
   setTimeout(() => { ov.classList.remove('show', 'fade'); ov.innerHTML = ''; }, 350);
   render();
+  if (awayDue) setTimeout(collectAway, 400);
   window.scrollTo({ top: 0 });
   $('#port')?.classList.add('arrive');
   toast(`Arrived at <b>${PORT[s.port].name}</b> · Day ${s.day}`);
