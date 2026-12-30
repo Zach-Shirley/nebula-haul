@@ -5,6 +5,7 @@ import {
   REP_TIERS, repTier, SHIPS, HAULERS, OFFLINE_CAP_HOURS, STATION_COST, MODULES, dailyKey, dailySeed, type ModuleId,
   type GoodId, type PortId, type ModeId, type Port, type Good,
 } from './data';
+import { MATE, SALE_BONUS, POST_DAYS, SEAT_TRIPS, seatCount, applicants, type CrewId } from './crew';
 
 export type Stock = Record<GoodId, number>;
 
@@ -83,6 +84,8 @@ export interface State {
   expired?: string[];       // jobs that ran out, shown once then cleared
   notes?: string[];         // other one-off warnings for the screen, e.g. a fee that went on your loan
   dailyKey?: string;        // Daily Run: the day it was started, so finishing after midnight still counts for that day
+  crew?: CrewId[];          // who has joined, in order
+  docked?: Partial<Record<PortId, number>>; // the day you last left or reached each port, for the Mail Carrier
   // ----- Career only -----
   rep?: number;             // reputation points
   ship?: number;            // index into SHIPS
@@ -113,6 +116,33 @@ const pick = <T>(s: State, arr: T[]): T => arr[Math.floor(rand(s) * arr.length)]
 function gauss(s: State): number {
   const u = Math.max(1e-9, rand(s)), v = rand(s);
   return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+// ---------- Crew ----------
+export const hasMate = (s: State, id: CrewId) => !!s.crew?.includes(id);
+/** Seats open as you finish trips: one before the first launch, then more. */
+export const seatsOpen = (s: State) => SEAT_TRIPS.slice(0, seatCount(isCareer(s))).filter(t => s.stats.trips >= t).length;
+/** Trips until the next seat opens, or null when they are all open. */
+export const nextSeatIn = (s: State) => { const n = SEAT_TRIPS.slice(0, seatCount(isCareer(s)))[seatsOpen(s)]; return n === undefined ? null : n - s.stats.trips; };
+/** Who wants to join right now, if a seat is free. */
+export const crewOffer = (s: State): CrewId[] => s.over || s.travel || daysLeft(s) < 2 || (s.crew?.length ?? 0) >= seatsOpen(s) ? [] : applicants(s.seed, s.crew ?? []);
+export function hireMate(s: State, id: CrewId): boolean {
+  if (!crewOffer(s).includes(id)) return false;
+  (s.crew ??= []).push(id);
+  if (id === 'agent') for (const c of [...(s.contracts ?? []), ...Object.values(s.offers ?? {}).flatMap(o => o!.list)]) c.reward = agentPay(c.reward);
+  if (id === 'postman') s.docked = { ...s.docked, [s.port]: s.day };
+  record(s);
+  return true;
+}
+const agentPay = (n: number) => Math.round(n * 1.25 / 100) * 100;
+const saleMult = (s: State, g: GoodId) => s.crew?.some(c => MATE[c].goods?.includes(g)) ? 1 + SALE_BONUS : 1;
+/** The mate who makes this good sell for more, if you have one. */
+export const sellerOf = (s: State, g: GoodId) => s.crew?.find(c => MATE[c].goods?.includes(g)) ?? null;
+export const interestRate = (s: State) => hasMate(s, 'banker') ? 0 : INTEREST;
+/** What the Mail Carrier earns for docking at a port on a given day: more as you get richer. */
+export function mailPay(s: State, port: PortId, day = s.day): number {
+  if (!hasMate(s, 'postman') || port === s.port || day - (s.docked?.[port] ?? -99) < POST_DAYS) return 0;
+  return Math.max(3000, Math.round(score(s).total * 0.05 / 100) * 100);
 }
 
 const emptyStock = (): Stock => Object.fromEntries(GOOD_IDS.map(g => [g, 0])) as Stock;
@@ -188,15 +218,17 @@ export function migrate(s: State): State {
 }
 
 // ---------- Prices ----------
+/** A Reporter makes the news move prices half as much again. */
+export const newsMult = (s: State, m: number) => hasMate(s, 'reporter') ? Math.max(0.25, 1 + (m - 1) * 1.5) : m;
 export function eventMult(s: State, port: PortId, g: GoodId, day = s.day): number {
   let m = 1;
   for (const e of s.events) {
     if (day < e.start || day > e.end) continue;
-    if (e.good === g && (e.port === null || e.port === port)) m *= e.mult;
+    if (e.good === g && (e.port === null || e.port === port)) m *= newsMult(s, e.mult);
     // a blockaded port cannot ship out what it makes, so it is scarce everywhere else
-    else if (e.kind === 'blockade' && e.port !== port && PORT[e.port!].mult[g] < 0.7) m *= e.mult;
+    else if (e.kind === 'blockade' && e.port !== port && PORT[e.port!].mult[g] < 0.7) m *= newsMult(s, e.mult);
     // a trade fair: every good at that port trades higher
-    else if (e.kind === 'fair' && e.port === port) m *= e.mult;
+    else if (e.kind === 'fair' && e.port === port) m *= newsMult(s, e.mult);
   }
   return m;
 }
@@ -216,10 +248,10 @@ export const IMPACT = 0.1, DEPTH_MULT = 2;
 const unit = (s: State, port: PortId, g: GoodId, pressure: number) => refPrice(s, port, g) * Math.exp(IMPACT * pressure);
 const step = (g: GoodId) => 1 / (GOOD[g].depth * DEPTH_MULT);
 const toBuy = (u: number) => Math.max(1, Math.ceil(u * 1.04));
-const toSell = (u: number) => Math.max(1, Math.floor(u * 0.94));
+const toSell = (u: number, bonus = 1) => Math.max(1, Math.floor(u * 0.94 * bonus));
 
 export const buyPrice = (s: State, g: GoodId, port: PortId = s.port) => toBuy(unit(s, port, g, s.pressure[port][g]));
-export const sellPrice = (s: State, g: GoodId, port: PortId = s.port) => toSell(unit(s, port, g, s.pressure[port][g]));
+export const sellPrice = (s: State, g: GoodId, port: PortId = s.port) => toSell(unit(s, port, g, s.pressure[port][g]), saleMult(s, g));
 
 /** Total cost of buying n units here. Each unit nudges the price up a little. */
 export function quoteBuy(s: State, g: GoodId, n: number, port: PortId = s.port): number {
@@ -230,11 +262,14 @@ export function quoteBuy(s: State, g: GoodId, n: number, port: PortId = s.port):
 /** Money from selling n units here. Each unit nudges the price down a little. */
 export function quoteSell(s: State, g: GoodId, n: number, port: PortId = s.port): number {
   let p = s.pressure[port][g], total = 0;
-  for (let i = 0; i < n; i++) { total += toSell(unit(s, port, g, p)); p -= step(g); }
+  const bonus = saleMult(s, g);
+  for (let i = 0; i < n; i++) { total += toSell(unit(s, port, g, p), bonus); p -= step(g); }
   return total;
 }
 
-export const holdCap = (s: State) => isCareer(s) ? SHIPS[s.ship ?? 0].hold : HOLD_LEVELS[s.hold];
+/** How many crates a hold of this size takes, with a Packer aboard or not. */
+export const packed = (s: State, hold: number) => hasMate(s, 'packer') ? Math.round(hold * 1.25) : hold;
+export const holdCap = (s: State) => packed(s, isCareer(s) ? SHIPS[s.ship ?? 0].hold : HOLD_LEVELS[s.hold]);
 /** Engine and shield tiers, counting a Career hull's own speed and armor. */
 export const engineLvl = (s: State) => Math.max(0, Math.min(3, s.engine + (isCareer(s) ? SHIPS[s.ship ?? 0].speed : 0)));
 export const shieldLvl = (s: State) => s.shields + (isCareer(s) ? SHIPS[s.ship ?? 0].armor : 0);
@@ -437,14 +472,15 @@ function spawnFrontier(s: State, active: GameEvent[], minLead: number): boolean 
 }
 
 /** What a news item means for trading, in a few words: '💎 Glow Crystals at Halo Gardens: sell +60%, can't buy'. */
-export function eventEffect(e: GameEvent): string {
+export function eventEffect(e: GameEvent, s?: State): string {
+  const mult = s && e.kind !== 'convoy' ? newsMult(s, e.mult) : e.mult;
   const where = e.port ? PORT[e.port].name : 'every port';
   if (e.kind === 'raid') return `☠️ More pirates on trips to or from ${where}`;
   if (e.kind === 'calm') return `🛡️ No pirates around ${where}`;
-  if (e.kind === 'fair') return `🎪 Every good at ${where} +${Math.round((e.mult - 1) * 100)}%: sell there`;
+  if (e.kind === 'fair') return `🎪 Every good at ${where} +${Math.round((mult - 1) * 100)}%: sell there`;
   if (e.kind === 'convoy') return `🚚 Hauler routes to or from ${where} earn ×${e.mult}`;
-  if (e.kind === 'blockade') { const made = GOODS.filter(g => PORT[e.port!].mult[g.id] < 0.7).map(g => g.emoji).join(''); return `🚫 Can't fly to ${where} · its ${made} +${Math.round((e.mult - 1) * 100)}% elsewhere`; }
-  const g = GOOD[e.good!], pct = Math.round((e.mult - 1) * 100);
+  if (e.kind === 'blockade') { const made = GOODS.filter(g => PORT[e.port!].mult[g.id] < 0.7).map(g => g.emoji).join(''); return `🚫 Can't fly to ${where} · its ${made} +${Math.round((mult - 1) * 100)}% elsewhere`; }
+  const g = GOOD[e.good!], pct = Math.round((mult - 1) * 100);
   const move = `${pct > 0 ? '+' : '−'}${Math.abs(pct)}%`;
   if (e.kind === 'soldout') return `${g.emoji} ${g.name} at ${where}: can't buy · sells ${move}`;
   if (e.kind === 'nobuy') return `${g.emoji} ${g.name} at ${where}: can't sell there`;
@@ -465,7 +501,7 @@ export function advanceDay(s: State) {
   for (const p of worldPorts(s)) for (const g of worldGoods(s)) s.prevRef[p.id][g.id] = refPrice(s, p.id, g.id);
   s.day++;
   // A Career has no last day, so Bort caps the daily interest (a runaway loan would never be paid back)
-  if (s.debt > 0) s.debt += isCareer(s) ? Math.min(CAREER_INTEREST_CAP, Math.ceil(s.debt * INTEREST)) : Math.ceil(s.debt * INTEREST);
+  if (s.debt > 0) s.debt += isCareer(s) ? Math.min(CAREER_INTEREST_CAP, Math.ceil(s.debt * interestRate(s))) : Math.ceil(s.debt * interestRate(s));
   payFreighter(s);
   for (const p of worldPorts(s)) for (const { id: g } of worldGoods(s)) {
     s.pressure[p.id][g] *= 0.55;
@@ -491,7 +527,8 @@ export function distance(a: PortId, b: PortId) {
 export const baseDays = (from: PortId, to: PortId) => Math.max(1, Math.round(distance(from, to) / 20));
 export function travelDays(s: State, to: PortId, from: PortId = s.port): number {
   if (to === from) return 0;
-  return ENGINE_DAYS[engineLvl(s)][Math.min(5, baseDays(from, to)) - 1];
+  const days = ENGINE_DAYS[engineLvl(s)][Math.min(5, baseDays(from, to)) - 1];
+  return days >= 3 && hasMate(s, 'navigator') ? days - 1 : days;
 }
 export function canTravel(s: State, to: PortId) {
   return !s.over && !s.travel && to !== s.port && travelDays(s, to) <= daysLeft(s) && isOpen(s, to) && !blockade(s, to);
@@ -520,7 +557,7 @@ export function dangerLabel(s: State, to: PortId): 'Low' | 'Medium' | 'High' {
 export function tripCosts(s: State, to: PortId) {
   const days = travelDays(s, to);
   const fee = FREIGHTERS[s.freighter ?? 0].perDay * days;
-  const interest = isCareer(s) ? Math.min(CAREER_INTEREST_CAP * days, Math.round(s.debt * (Math.pow(1 + INTEREST, days) - 1))) : Math.round(s.debt * (Math.pow(1 + INTEREST, days) - 1));
+  const interest = isCareer(s) ? Math.min(CAREER_INTEREST_CAP * days, Math.round(s.debt * (Math.pow(1 + interestRate(s), days) - 1))) : Math.round(s.debt * (Math.pow(1 + interestRate(s), days) - 1));
   return { days, fee, interest };
 }
 
@@ -582,6 +619,7 @@ export function encounterChoices(s: State): Choice[] {
     case 'pirates': {
       const flee = fleeOdds(s, e.strength), fight = fightOdds(s, e.strength);
       const hasCargo = spareCargo(s) > 0 && !e.boss;
+      if (hasMate(s, 'expirate') && !e.boss) return [{ id: 'friends', label: 'Say hello', detail: `Your Ex-Pirate used to fly with them. They let you pass and share about ${num(friendLoot(s))} credits of loot.` }];
       return [
         { id: 'pay', label: 'Pay them off', detail: hasCargo ? `Hand over a fifth of your cargo. Safe.${spareCargo(s) < totalCargo(s) ? ' Goods for your contracts are kept.' : ''}` : `Hand over ${num(Math.min(s.cash, payCash(s)))} credits. Safe.${e.boss ? ' The hunt goes on.' : ''}` },
         { id: 'flee', label: 'Hit the boosters', detail: 'Escape cleanly, or lose about a third of your cargo. Engines help.', odds: flee },
@@ -591,7 +629,7 @@ export function encounterChoices(s: State): Choice[] {
     case 'storm': {
       const lossPct = Math.round(stormLoss(s) * 100);
       return [
-        { id: 'push', label: 'Push through', detail: `Each crate has a ${lossPct}% chance to fly away. Shields help.` },
+        { id: 'push', label: 'Push through', detail: lossPct ? `Each crate has a ${lossPct}% chance to fly away. Shields help.` : 'Your Navigator knows the calm spots. No crates lost.' },
         { id: 'around', label: 'Go around', detail: 'Safe, but it costs 1 extra day.', disabled: daysLeft(s) < 1 },
       ];
     }
@@ -630,12 +668,13 @@ export function encounterChoices(s: State): Choice[] {
   }
 }
 
+const friendLoot = (s: State) => Math.round(280 * MONEY * Math.max(1 + s.day / 12, score(s).total / 100000) / 100) * 100;
 export const fleeOdds = (s: State, str: number) => clamp(0.32 + 0.17 * engineLvl(s) + 0.2 * level(s, 'afterburner') - 0.06 * (str - 1), 0.1, 0.92);
-export const fightOdds = (s: State, str: number) => clamp(0.27 + 0.2 * shieldLvl(s) + 0.22 * level(s, 'turret') - 0.07 * (str - 1), 0.15, 0.92);
+export const fightOdds = (s: State, str: number) => clamp(0.27 + 0.2 * shieldLvl(s) + 0.22 * level(s, 'turret') + (hasMate(s, 'gunner') ? 0.3 : 0) - 0.07 * (str - 1), 0.15, 0.92);
 export const boardOdds = (s: State) => clamp(0.6 + 0.08 * shieldLvl(s) + 0.15 * level(s, 'scanner'), 0.1, 0.92);
 export const rockOdds = (s: State) => clamp(0.45 + 0.13 * engineLvl(s) + 0.18 * level(s, 'afterburner'), 0.1, 0.95);
 const rockLoss = (s: State) => totalCargo(s) ? 0.2 : 0;
-export const stormLoss = (s: State) => Math.max(0.03, 0.28 - 0.08 * shieldLvl(s));
+export const stormLoss = (s: State) => hasMate(s, 'navigator') ? 0 : Math.max(0.03, 0.28 - 0.08 * shieldLvl(s));
 const payCash = (s: State) => {
   const base = Math.max(50 * MONEY, Math.round(s.cash * 0.12)), e = s.encounter;
   // a wanted captain takes a toll, never more than 40% of the bounty on their head
@@ -681,7 +720,11 @@ export function resolveEncounter(s: State, choice: string): Outcome {
   let out: Outcome;
   switch (e.kind) {
     case 'pirates': {
-      if (choice === 'pay') {
+      if (choice === 'friends') {
+        const loot = friendLoot(s);
+        s.cash += loot;
+        out = { good: true, title: 'Old friends!', text: `They wave you through and toss over ${num(loot)} credits of loot.` };
+      } else if (choice === 'pay') {
         if (spareCargo(s) > 0 && !e.boss) {
           const lost = loseCargo(s, 0.2, true); // they leave the goods your contracts need
           if (!lost.length) { const p = Math.min(s.cash, payCash(s)); s.cash -= p; lost.push(`${num(p)} credits`); }
@@ -700,7 +743,7 @@ export function resolveEncounter(s: State, choice: string): Outcome {
         }
       } else {
         if (rand(s) < fightOdds(s, e.strength)) {
-          const loot = Math.round(purse(s, 150, 420) * (0.8 + e.strength * 0.25));
+          const loot = Math.round(purse(s, 150, 420) * (0.8 + e.strength * 0.25) * (hasMate(s, 'gunner') ? 2 : 1));
           s.cash += loot;
           s.stats.piratesBeaten++;
           gainRep(s, 3);
@@ -818,9 +861,12 @@ export function resolveEncounter(s: State, choice: string): Outcome {
 
 export function arrive(s: State) {
   if (!s.travel || s.encounter) return;
+  const mail = mailPay(s, s.travel.to);
+  if (hasMate(s, 'postman')) s.docked = { ...s.docked, [s.travel.from]: s.day, [s.travel.to]: s.day };
   s.port = s.travel.to;
   s.travel = null;
   s.stats.trips++;
+  if (mail) { s.cash += mail; (s.notes ??= []).push(`📮 Mail delivered: +${num(mail)}`); }
   if (!(s.visited ??= []).includes(s.port)) s.visited.push(s.port);
   record(s);
   ensureOffers(s);
@@ -838,7 +884,7 @@ export function wait(s: State): boolean {
 export const MAX_CONTRACTS = 4;
 export const CAREER_INTEREST_CAP = 2000;
 /** A Career captain with a name can carry more jobs: one more slot every two reputation tiers. */
-export const maxContracts = (s: State) => MAX_CONTRACTS + (isCareer(s) ? Math.floor(tier(s) / 2) : 0);
+export const maxContracts = (s: State) => MAX_CONTRACTS + (isCareer(s) ? Math.floor(tier(s) / 2) : 0) + (hasMate(s, 'agent') ? 1 : 0);
 
 /** Each port posts up to three fresh jobs a day. Generated on arrival and after waiting, from the run's seeded RNG. */
 export function ensureOffers(s: State) {
@@ -862,7 +908,7 @@ export function ensureOffers(s: State) {
     // Paid like selling at a port that really wants it (or better, if this one does), plus a bit for the trip.
     const value = GOOD[g].base * Math.max(PORT[to].mult[g], 1.3) * qty;
     const reward = Math.round((value * 1.15 * (1 + 0.08 * tier(s)) + 120 * MONEY * days) / 100) * 100; // a good name gets better pay
-    list.push({ id: (s.nextContractId = (s.nextContractId ?? 1) + 1), good: g, qty, from: s.port, to, reward, due });
+    list.push({ id: (s.nextContractId = (s.nextContractId ?? 1) + 1), good: g, qty, from: s.port, to, reward: hasMate(s, 'agent') ? agentPay(reward) : reward, due });
   }
   s.offers[s.port] = { day: s.day, list };
 }
@@ -940,9 +986,11 @@ export function upgradeLocked(s: State, u: UpgradeId): [UpgradeId, number] | nul
   return need && level(s, need[0]) < need[1] ? need : null;
 }
 export const level = (s: State, u: UpgradeId) => s[u] ?? 0;
+/** Shipyard prices, with a Mechanic aboard or not. */
+export const yardPrice = (s: State, c: number) => hasMate(s, 'mechanic') ? Math.round(c * 0.7) : c;
 export function upgradeCost(s: State, u: UpgradeId): number | null {
   const lvl = level(s, u), costs = UP_COSTS[u];
-  return lvl + 1 < costs.length ? costs[lvl + 1] : null;
+  return lvl + 1 < costs.length ? yardPrice(s, costs[lvl + 1]) : null;
 }
 export function upgradeMax(u: UpgradeId) { return UP_COSTS[u].length - 1; }
 /** How a price will have moved by a future day, from the news that will be running then. */
@@ -1131,14 +1179,14 @@ export const repProgress = (s: State) => {
 // ---------- Career: ship classes ----------
 /** Trade in your hull for half what it cost. */
 export const tradeIn = (s: State) => Math.round(SHIPS[s.ship ?? 0].cost / 2);
-export function shipPrice(s: State, i: number) { return SHIPS[i].cost - tradeIn(s); }
+export function shipPrice(s: State, i: number) { return yardPrice(s, SHIPS[i].cost) - tradeIn(s); }
 export function canBuyShip(s: State, i: number): string | null {
   const sh = SHIPS[i];
   if (!isCareer(s) || i === (s.ship ?? 0)) return 'You fly this one.';
   if (tier(s) < sh.rep) return `Needs ${REP_TIERS[sh.rep].name} reputation`;
   if (!PORT[s.port].shipyard) return 'Needs a shipyard';
   if (shipPrice(s, i) > s.cash) return 'Not enough credits';
-  if (holdUsed(s) > sh.hold) return 'Your cargo would not fit';
+  if (holdUsed(s) > packed(s, sh.hold)) return 'Your cargo would not fit';
   return null;
 }
 export function buyShip(s: State, i: number): boolean {

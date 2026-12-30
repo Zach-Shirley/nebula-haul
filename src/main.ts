@@ -4,6 +4,8 @@ import '@fontsource/outfit/800.css';
 import './style.css';
 import './visual.css';
 import { shipArt, type ShipLook } from './shipArt';
+import { crewArt } from './crewArt';
+import { MATE, SEAT_TRIPS, seatCount, type CrewId } from './crew';
 import * as E from './engine';
 import {
   GOODS, GOOD, PORTS, PORT, MODES, HOLD_LEVELS, ENGINE_LEVELS, ENGINE_DAYS, WAREHOUSE_COST, WAREHOUSE_SPACE, INTEREST, FREIGHTERS,
@@ -123,7 +125,8 @@ function closeModal() {
   m.className = 'modal';
   m.innerHTML = '';
   modalKeys = null; modalClose = null;
-  if (awayDue) setTimeout(collectAway);
+  if (S && E.crewOffer(S).length) setTimeout(maybeCrew); // a seat is waiting: ask as soon as the screen is free
+  else if (awayDue) setTimeout(collectAway);
 }
 const modalOpen = () => $('#modal').classList.contains('show');
 
@@ -180,7 +183,7 @@ function bindToggles() {
 }
 function startCareer(overwrite: boolean) {
   unlock(); sfx('click');
-  const go = () => { S = E.newGame('career'); save(); enterGame(); showCareerHow(); };
+  const go = () => { S = E.newGame('career'); save(); enterGame(); maybeCrew(); };
   if (!overwrite) { go(); return; }
   openModal(`<h2>Start a new career?</h2><p class="tag">Your current career (day ${loadCareer()?.day}) will be gone for good.</p>
     <div class="stack"><button class="btn primary" id="yes">Start over</button><button class="btn" data-close data-autofocus>Keep my career</button></div>`);
@@ -195,7 +198,8 @@ function showCareerHow() {
       <li><span>🚚</span><div><b>Hire haulers</b> to run bulk routes on their own. They earn every day, and while you are away (each hour counts as a day, up to ${OFFLINE_CAP_HOURS}).</div></li>
       <li><span>🏆</span><div><b>Chase the goals</b>, all the way to buying Nova Dock station.</div></li>
     </ol>
-    <button class="btn primary big" data-close data-autofocus>Let's fly</button>`);
+    <button class="btn primary big" data-close data-autofocus>Let's fly</button><button class="btn ghost" id="ch-tips">How trading works</button>`);
+  $('#ch-tips').onclick = () => { sfx('click'); showHow(); };
 }
 function stationModules(s: E.State) {
   const rent = E.rentDaily(s);
@@ -226,7 +230,7 @@ document.addEventListener('visibilitychange', () => {
 });
 function startRun(mode: ModeId) {
   unlock(); sfx('click');
-  const go = () => { S = mode === 'daily' ? E.newDaily() : E.newGame(mode); save(); enterGame(); if (!settings.seenHow) { settings.seenHow = true; saveSettings(); showHow(); } };
+  const go = () => { S = mode === 'daily' ? E.newDaily() : E.newGame(mode); save(); enterGame(); maybeCrew(); };
   if (loadSave()) {
     openModal(`<h2>Start a new run?</h2><p class="tag">Your saved run will be lost.</p>
       <div class="stack"><button class="btn primary" id="yes" data-autofocus>Start new run</button><button class="btn" data-close>Keep my save</button></div>`,
@@ -319,7 +323,9 @@ function render() {
       <h2>${p.name}</h2>
       <p>${p.blurb}</p>
       <div class="tags">${tags.map(t => `<span class="static">${t}</span>`).join('')}${p.bank || s.freighter ? `<button class="chip" id="hire-f">🚛 ${s.freighter ? `${FREIGHTERS[s.freighter].name} · ${fmt(FREIGHTERS[s.freighter].perDay)}/day` : 'Hire a freighter'}</button>` : ''}</div>
-    </div>`;
+    </div>
+    ${crewRow(s)}`;
+  $('#crew-row').onclick = () => { sfx('click'); if (E.crewOffer(s).length) maybeCrew(); else showCrew(); };
   $('#hire-f')?.addEventListener('click', () => { sfx('click'); showFreighter(); });
 
   const worth = E.score(s).total;
@@ -346,7 +352,7 @@ function render() {
 
   const items = E.news(s);
   $('#news').innerHTML = `<h3>📡 Galaxy News</h3>${items.length ? `<ul>${items.slice(0, 5).map(n => `
-    <li class="${n.status} ${n.event.kind}"><span class="badge">${n.status === 'rumor' ? `Rumor · in ${n.days}d` : `Now · ${n.days}d left`}</span>${esc(n.text)}<small class="eff ${n.event.good && s.cargo[n.event.good] ? 'mine' : ''}">${E.eventEffect(n.event)}${n.event.good && s.cargo[n.event.good] ? ' · you carry this!' : ''}</small></li>`).join('')}</ul>`
+    <li class="${n.status} ${n.event.kind}"><span class="badge">${n.status === 'rumor' ? `Rumor · in ${n.days}d` : `Now · ${n.days}d left`}</span>${esc(n.text)}<small class="eff ${n.event.good && s.cargo[n.event.good] ? 'mine' : ''}">${E.eventEffect(n.event, s)}${n.event.good && s.cargo[n.event.good] ? ' · you carry this!' : ''}</small></li>`).join('')}</ul>`
     : '<p class="dim">Quiet day in the galaxy.</p>'}
     ${E.isBroke(s) ? `<div class="broke"><p>😬 <b>You're out of credits</b> and have nothing to sell.</p><button class="btn primary small" id="rescue">${E.canRescue(s) ? 'Call Space Rescue (+5,000, added to debt)' : E.isCareer(s) ? `Wait ${E.rescueIn(s)} day${E.rescueIn(s) > 1 ? 's' : ''} for Space Rescue` : 'End this run'}</button></div>` : ''}
     ${left <= 3 && !E.isCareer(s) ? `<p class="warnline">${left === 0 ? '🏁 Last day! Sell up, then finish your run.' : `⏳ ${left} day${left > 1 ? 's' : ''} left. Anything still in your hold is sold for you at the end.`}</p>` : ''}`;
@@ -407,7 +413,7 @@ function renderMarket() {
         <div class="emoji">${g.emoji}</div>
         <div class="gname"><b>${g.name}${e ? `<span class="hot ${e.mult > 1 ? 'hi' : 'lo'}">${soldOut || noBuyers ? '🚫' : e.mult > 1 ? '🔥' : '❄️'}</span>` : ''}</b>
           <small>${soldOut ? '<b class="neg">Sold out here today</b> · ' : noBuyers ? '<b class="neg">No buyers here today</b> · ' : ''}${own ? `You have <b>${own}</b> · paid ${fmt(s.paid[g.id])} each` : 'You have 0'}${g.bulk && s.freighter ? ' · 🚛' : ''}</small></div>
-        <div class="prices"><span class="bp"><i>buy</i> ${cr(b)}</span><span class="sp ${pl}">sell ${fmt(sp)}</span>
+        <div class="prices"><span class="bp"><i>buy</i> ${cr(b)}</span><span class="sp ${pl}">${E.sellerOf(s, g.id) ? `<i class="plus" title="${MATE[E.sellerOf(s, g.id)!].name}: sells for 10% more">+10%</i> ` : ''}sell ${fmt(sp)}</span>
           ${tr ? `<span class="tr ${tr > 0 ? 'up' : 'down'}">${tr > 0 ? '▲' : '▼'}</span>` : ''}</div>
         <div class="gbtns"><button class="mini buy ${canBuy ? '' : 'dimmed'}" data-buy="${g.id}" ${soldOut ? 'disabled' : ''}>Buy</button><button class="mini sell" data-sell="${g.id}" ${own && !noBuyers ? '' : 'disabled'}>Sell</button></div>
       </div>`;
@@ -419,6 +425,44 @@ function renderMarket() {
   $('#market').querySelectorAll<HTMLElement>('[data-buy]').forEach(b => b.onclick = () => { sel = b.dataset.buy as GoodId; showTrade('buy', sel); });
   $('#ft-map')?.addEventListener('click', () => { sfx('click'); showMap(); });
   $('#market').querySelectorAll<HTMLElement>('[data-sell]').forEach(b => b.onclick = () => { sel = b.dataset.sell as GoodId; showTrade('sell', sel); });
+}
+
+// ---------- Crew ----------
+/** The seats on board: who is in them, and when the next one opens. */
+function crewRow(s: E.State) {
+  const crew = s.crew ?? [], seats = seatCount(E.isCareer(s)), open = E.crewOffer(s).length > 0, next = E.nextSeatIn(s);
+  return `<button class="crew-row ${open ? 'open' : ''}" id="crew-row" aria-label="Your crew">
+    ${Array.from({ length: seats }, (_, i) => crew[i] ? crewArt(crew[i], 40) : `<i class="seat">${i === crew.length && open ? '?' : ''}</i>`).join('')}
+    <small>${open ? '<b>Pick a crew mate</b>' : `<b>Your crew</b>${next ? `next in ${next} trip${next > 1 ? 's' : ''}` : 'tap to see'}`}</small></button>`;
+}
+const mateText = (c: CrewId) => `<b>${MATE[c].name}</b><span>${(S && E.isCareer(S) && MATE[c].careerPerk) || MATE[c].perk}</span>`;
+/** A seat is free: choose one of three. The first comes before the first trip. */
+function maybeCrew() {
+  const s = S;
+  if (!s || modalOpen()) return;
+  const who = E.crewOffer(s);
+  if (!who.length) return;
+  const first = !s.crew?.length && !s.stats.trips;
+  const pick = (c: CrewId) => {
+    if (!E.hireMate(s, c)) return;
+    sfx('upgrade'); closeModal(); render();
+    const el = document.querySelectorAll('#crew-row .mate-art')[s.crew!.length - 1];
+    el?.classList.add('joined'); confettiSmall(el);
+    toast(`<b>${MATE[c].name}</b> joins your crew!`, 'good');
+  };
+  openModal(`<h2>${first ? 'Who flies with you?' : 'Room for one more!'}</h2>
+    <p class="tag">Pick one. They stay for the whole ${E.isCareer(s) ? 'career' : 'run'}.</p>
+    <div class="mates">${who.map((c, i) => `<button class="mate" data-mate="${c}" style="--c:${MATE[c].color}"><kbd>${i + 1}</kbd>${crewArt(c, 96)}
+      <div>${mateText(c)}<em>${MATE[c].plan}</em></div></button>`).join('')}</div>`,
+  { dismissable: false, cls: 'crewm', keys: e => { const n = parseInt(e.key, 10); if (n >= 1 && n <= who.length) { pick(who[n - 1]); } return e.key !== 'Tab' && e.key !== 'Enter' && e.key !== ' '; } });
+  document.querySelectorAll<HTMLElement>('[data-mate]').forEach(b => b.onclick = () => pick(b.dataset.mate as CrewId));
+}
+function showCrew() {
+  const s = S!, crew = s.crew ?? [], seats = seatCount(E.isCareer(s));
+  openModal(`<h2>Your crew</h2><div class="mates list">${Array.from({ length: seats }, (_, i) => crew[i]
+    ? `<div class="mate" style="--c:${MATE[crew[i]].color}">${crewArt(crew[i], 64)}<div>${mateText(crew[i])}</div></div>`
+    : `<div class="mate empty"><i class="seat"></i><div><b>Empty seat</b><span>Opens after ${SEAT_TRIPS[i]} trips. You have made ${s.stats.trips}.</span></div></div>`).join('')}</div>
+    <button class="btn primary" data-close data-autofocus>Done</button>`);
 }
 
 // ---------- Trade sheet ----------
@@ -576,6 +620,7 @@ function showMap(initial?: PortId) {
         ${(s.contracts ?? []).filter(c => c.to === target).map(c => `<p class="advice job">📋 Contract: deliver ${c.qty} ${GOOD[c.good].emoji} here by day ${c.due} for <b class="pos">+${fmt(c.reward)}</b> (you have ${s.cargo[c.good]})</p>`).join('')}
         ${hints && hints[target] ? `<p class="advice">🧠 ${hints[target]!.profit > 0 ? `Best haul: ${hints[target]!.good ? `buy ${GOOD[hints[target]!.good!].emoji} ${GOOD[hints[target]!.good!].name} here` : 'sell your cargo there'} for about <b class="pos">+${fmt(hints[target]!.profit)}</b>` : 'No profitable haul to here right now.'}</p>` : ''}
         <p class="dest-tip">${tipLine}</p>
+        ${E.mailPay(s, target, s.day + d) ? `<p class="advice mail">${crewArt('postman', 30)} Your Mail Carrier earns about <b class="pos">+${fmt(E.mailPay(s, target, s.day + d))}</b> for docking there</p>` : ''}
         ${(() => { const c = E.tripCosts(s, target!); return c.fee || c.interest ? `<p class="fine trip-cost">On the way: ${c.fee ? `🚛 freighter fees ${fmt(c.fee)}` : ''}${c.fee && c.interest ? ' · ' : ''}${c.interest ? `loan interest about ${fmt(c.interest)}` : ''}${c.fee > s.cash ? ' <b class="neg">(more than your credits: the rest goes on your loan)</b>' : ''}</p>` : ''; })()}
         <button class="btn primary big" id="launch" data-autofocus ${ok ? '' : 'disabled'}>${ok ? `Launch to ${t.name} 🚀` : E.blockade(s, target) ? `🚫 Blockaded until day ${E.blockade(s, target)!.end + 1}` : 'Not enough days left'}</button>
         ${evs.length ? `<div class="dest-news">${evs.slice(0, 2).map(n => `<span class="${n.status}">${n.status === 'rumor' ? `Rumor (in ${n.days}d)` : 'Now'}: ${esc(n.text)}</span>`).join('')}</div>` : ''}
@@ -644,7 +689,7 @@ function launch(to: PortId) {
 /** A run saved mid-trip (tab closed or reloaded): show the encounter again, or just land. */
 function resumeTrip() {
   const s = S!;
-  if (!s.travel) return;
+  if (!s.travel) { maybeCrew(); return; }
   const ov = $('#travel');
   ov.innerHTML = `<div class="trip">
     <div class="trip-ends">${planet(s.travel.from, 54)}<div class="lane"><div class="ship" style="left:55%">${myShip()}</div></div>${planet(s.travel.to, 54)}</div>
@@ -662,11 +707,12 @@ function finishTrip() {
   ov.classList.add('fade');
   setTimeout(() => { ov.classList.remove('show', 'fade'); ov.innerHTML = ''; }, 350);
   render();
-  if (awayDue) setTimeout(collectAway, 400);
+  if (E.crewOffer(s).length) maybeCrew();
+  else if (awayDue) setTimeout(collectAway, 400);
   window.scrollTo({ top: 0 });
   $('#port')?.classList.add('arrive');
   toast(`Arrived at <b>${PORT[s.port].name}</b> · Day ${s.day}`);
-  if (E.offersHere(s).length && (s.contracts?.length ?? 0) < E.MAX_CONTRACTS && s.day <= 3 && !s.stats.delivered) setTimeout(() => toast('📋 New jobs on the board here. Press <b>Jobs</b> to see them.'), 600);
+  if (E.offersHere(s).length && (s.contracts?.length ?? 0) < E.MAX_CONTRACTS && s.day <= 3 && !s.stats.delivered && !E.crewOffer(s).length) setTimeout(() => toast('📋 New jobs on the board here. Press <b>Jobs</b> to see them.'), 600);
 }
 
 const ENC_ART: Record<E.Encounter['kind'], [string, string, string]> = {
@@ -723,7 +769,7 @@ function doWait() {
   if (!E.wait(s)) { sfx('error'); return; }
   sfx('click');
   render();
-  toast(`You wait a day. <b>Day ${s.day}</b>${s.debt ? ` · debt +${Math.round(INTEREST * 100)}%` : ''}`);
+  toast(`You wait a day. <b>Day ${s.day}</b>${s.debt && E.interestRate(s) ? ` · debt +${Math.round(INTEREST * 100)}%` : ''}`);
 }
 
 // ---------- Contracts ----------
@@ -854,7 +900,7 @@ function showShipyard() {
     return `${rule}.${ch.length ? ` From here: ${ch.map(t => `${t.x.name} <b>${t.d}→${t.n}</b>`).join(' · ')} days.` : ''} Better escapes too.`;
   }
   const info: Record<E.UpgradeId, { icon: string; name: string; now: string; next: string }> = {
-    hold: { icon: '📦', name: 'Cargo Hold', now: `${HOLD_LEVELS[s.hold]} crates`, next: s.hold + 1 < HOLD_LEVELS.length ? `${HOLD_LEVELS[s.hold + 1]} crates` : '' },
+    hold: { icon: '📦', name: 'Cargo Hold', now: `${E.packed(s, HOLD_LEVELS[s.hold])} crates`, next: s.hold + 1 < HOLD_LEVELS.length ? `${E.packed(s, HOLD_LEVELS[s.hold + 1])} crates` : '' },
     engine: { icon: '🔥', name: 'Engines', now: tripsNow(), next: s.engine + 1 < ENGINE_LEVELS.length ? tripsNext() : '' },
     afterburner: { icon: '☄️', name: 'Afterburner', now: has('afterburner') ? 'Escapes and asteroid runs +20%' : 'Not installed', next: has('afterburner') ? '' : 'Escape pirates and dodge asteroids far more often' },
     shields: { icon: '🛡️', name: 'Shields', now: `Level ${s.shields}`, next: s.shields < 3 ? `Level ${s.shields + 1}: win more fights, lose less in storms` : '' },
@@ -919,7 +965,7 @@ function shipClasses(s: E.State) {
   const cur = s.ship ?? 0;
   return `<h3>Ships <small class="dim">trade-in for your ${SHIPS[cur].name}: ${cr(E.tradeIn(s))}</small></h3><div class="ships">${SHIPS.map((sh, i) => {
     const why = E.canBuyShip(s, i), mine = i === cur;
-    const stats = `${sh.hold} crates${sh.speed > 0 ? ' · faster' : sh.speed < 0 ? ' · slower' : ''}${sh.armor ? ` · armor ${sh.armor}` : ''}`;
+    const stats = `${E.packed(s, sh.hold)} crates${sh.speed > 0 ? ' · faster' : sh.speed < 0 ? ' · slower' : ''}${sh.armor ? ` · armor ${sh.armor}` : ''}`;
     return `<div class="shipc ${mine ? 'mine' : ''} ${why && !mine ? 'no' : ''}"><div class="shipc-art">${shipArt(hullLook(i), { flame: false })}</div><div><b>${sh.name}</b><small>${stats}</small></div>
       ${mine ? '<span class="maxed">Yours</span>' : i < cur ? '<span></span>' : why && why.startsWith('Needs') ? `<span class="locked">🔒 ${why.replace('Needs ', '')}</span>` : `<button class="btn ${why ? '' : 'primary'} small" data-ship="${i}" ${why ? 'disabled' : ''} title="${why ?? ''}">${cr(E.shipPrice(s, i))}</button>`}<small class="dim shipc-blurb">${sh.blurb}</small></div>`;
   }).join('')}</div>`;
@@ -991,7 +1037,7 @@ function showBank() {
   const tomorrow = Math.ceil(s.debt * INTEREST);
   openModal(`<h2>🏦 Bank of Bort</h2>
     <div class="bank-stats"><div><small>Credits</small><b title="${fmt(s.cash)}">${s.cash >= 1e8 ? crs(s.cash) : cr(s.cash)}</b></div><div><small>Debt</small><b class="${s.debt ? 'neg' : 'pos'}">${s.debt ? (s.debt >= 1e8 ? crs(s.debt) : cr(s.debt)) : 'None!'}</b></div></div>
-    <p class="tag">${s.debt ? `Your debt grows ${Math.round(INTEREST * 100)}% a day (+${fmt(tomorrow)} tomorrow). ${E.isCareer(s) ? `Interest is capped at ${fmt(E.CAREER_INTEREST_CAP)} a day in a Career.` : 'Debt is taken off your final score.'}` : 'You are debt free. Bort is very proud of you.'}</p>
+    <p class="tag">${s.debt && !E.interestRate(s) ? 'Your Banker stops your debt from growing. It still comes off your final score.' : s.debt ? `Your debt grows ${Math.round(INTEREST * 100)}% a day (+${fmt(tomorrow)} tomorrow). ${E.isCareer(s) ? `Interest is capped at ${fmt(E.CAREER_INTEREST_CAP)} a day in a Career.` : 'Debt is taken off your final score.'}` : 'You are debt free. Bort is very proud of you.'}</p>
     ${s.debt ? `<h3>Repay</h3><div class="quick">
       ${[5000, 20000, 100000].filter(n => n < Math.min(s.debt, s.cash)).map(n => `<button class="chip" data-r="${n}">${fmt(n)}</button>`).join('')}
       <button class="chip primary" data-r="all" ${s.debt && s.cash ? '' : 'disabled'}>Repay ${fmt(Math.min(s.debt, s.cash))}</button></div>` : ''}
@@ -1079,7 +1125,7 @@ function showMenu() {
       <button class="btn ghost" id="m-quit">Save &amp; quit to title</button>
     </div>`);
   bindToggles();
-  $('#m-how').onclick = () => showHow();
+  $('#m-how').onclick = () => S && E.isCareer(S) ? showCareerHow() : showHow();
   $('#m-end')?.addEventListener('click', () => confirmFinish());
   $('#m-goals')?.addEventListener('click', () => showGoals());
   $('#m-quit').onclick = () => { save(); showTitle(); };
@@ -1128,8 +1174,9 @@ function endRun() {
       ${sc.stored ? `<div><span>Storage sold</span><b>+${fmt(sc.stored)}</b></div>` : ''}
       ${sc.debt ? `<div><span>Debt</span><b class="neg">−${fmt(sc.debt)}</b></div>` : ''}
     </div>
+    ${s.crew?.length ? `<div class="end-crew">${s.crew.map(c => `<span>${crewArt(c, 52)}<small>${MATE[c].name}</small></span>`).join('')}</div>` : ''}
     ${worthChart(s, sc.total)}
-    <div class="statline"><span>🚀 ${s.stats.trips} trip${s.stats.trips === 1 ? '' : 's'}</span><span>📦 ${fmt(s.stats.sold)} sold</span><span>☠️ ${s.stats.piratesBeaten} pirate${s.stats.piratesBeaten === 1 ? '' : 's'} beaten</span><span>🧭 ${s.visited?.length ?? 1}/${PORTS.length} ports</span></div>
+    <div class="statline"><span>🚀 ${s.stats.trips} trip${s.stats.trips === 1 ? '' : 's'}</span><span>📦 ${fmt(s.stats.sold)} sold</span><span>☠️ ${s.stats.piratesBeaten} pirate${s.stats.piratesBeaten === 1 ? '' : 's'} beaten</span><span>🧭 ${s.visited?.length ?? 1}/${E.worldPorts(s).length} ports</span></div>
     <h3 class="bhead">Badges ${bdg.filter(b => b.got).length}/${bdg.length}</h3>
     <div class="badges">${bdg.map(b => `<div class="badge-c ${b.got ? 'got' : ''}" title="${esc(b.desc)}"><span>${b.icon}</span><b>${b.name}</b><small>${b.desc}</small></div>`).join('')}</div>
     ${place >= 0 && place < 5 ? `<p class="dim">#${place + 1} on your ${MODES[s.mode].name} board.</p>` : sc.total <= 0 ? '<p class="dim">Scores below zero don\'t go on the board. Tip: buy cheap goods first and keep some credits spare.</p>' : ''}

@@ -18,7 +18,7 @@ for (const [name, vp, touch] of [['desk', { width: 1280, height: 800 }, false], 
   await p.screenshot({ path: `test-shots/${name}-title.png` });
   await p.click('[data-mode="classic"]');
   await p.waitForTimeout(300);
-  await p.click('[data-close]');
+  await p.click('[data-mate]');
   await p.waitForTimeout(200);
   await p.screenshot({ path: `test-shots/${name}-port.png`, fullPage: true });
   const sw = await p.evaluate(() => document.documentElement.scrollWidth);

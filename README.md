@@ -1,6 +1,6 @@
 # Space Cargo Trader
 
-**Status: v2.0 with Career mode (December 2026).** Playable on desktop and phones, installable, plays offline.
+**Status: v2.1 with crews and Career mode (December 2026).** Playable on desktop and phones, installable, plays offline.
 
 A space trading game. You fly a little cargo ship between eight ports, buying goods where they are cheap and selling them where they are wanted. Prices move with supply and demand, galaxy news and your own trading. Pirates and ion storms lurk on the space lanes, your starting loan grows every day, and the run ends after a set number of days. Finish with as many credits as you can.
 
@@ -42,6 +42,17 @@ Measured by `scripts/arc.ts` (a greedy bot that follows the best trade and takes
 | Worth on day 200 | 116M | −0.4M |
 
 A bot takes the best trade instantly; a person spends more time per trip, so the full arc is several hours of play, with haulers adding to it between sessions.
+
+## Your crew (v2.1)
+
+Before your first launch you pick one of three crew mates, and more seats open as you fly: after 2 and 5 trips in any run, and after 15 and 35 in a Career. They stay to the end, and each one changes how you trade:
+
+- **Cook, Robot Builder, Jeweller:** their kinds of goods sell for 10% more everywhere.
+- **Navigator:** trips of 3 days or more take a day less, and storms never cost cargo. **Packer:** 25% more hold. **Mechanic:** shipyards cost 30% less.
+- **Banker:** the loan stops growing. **Mail Carrier:** pays at every port you haven't docked at for 6 days. **Job Finder:** contracts pay 25% more, plus one extra slot. **Reporter:** news moves prices half as much again.
+- **Ex-Pirate:** pirates let you pass and share their loot (wanted captains don't). **Gunner:** 30% more fights won, double loot.
+
+Who applies depends only on the run's seed, so a Daily Run offers everyone the same people. Runs saved before crews get their open seats when they load. The rules are in `src/crew.ts`, the portraits (drawn in code) in `src/crewArt.ts`.
 
 ## How to play in 30 seconds
 
@@ -96,7 +107,7 @@ Vite and TypeScript with no runtime dependencies apart from the bundled Outfit f
 
 ## Verification
 
-- `npm test` (40 tests): pirates never take more than the share they promise, freighters carry food and ice only and charge daily, sold-out and no-buyer markets block trades, contracts fill from warehouses and grow with your worth, a bulk melon run pays, every engine tier shortens trips in whole days; a first-time player who borrows the max and always flies the map's ⭐ trade profits on most trips and usually earns a star; a normal order barely moves a price and other ports' prices hold still within a day; prices rise when you buy and fall when you sell, buying and selling straight back always loses money, quotes match real costs, the hold and cash limits, pressure fading, prices staying sane over 50 days, events, interest, the borrowing cap, shipyard and bank rules, warehouses, scoring, travel and the day limit, every encounter choice across 400 seeded trips, a greedy bot that makes money on every seed, raids and patrols, the scanner and decoys, rescue, and loading older saves, the upgrade tree locks, the Trade Computer, and history and badges.
+- `npm test` (77 tests): each crew mate does what the card says and none of them makes buying and selling straight back pay; pirates never take more than the share they promise, freighters carry food and ice only and charge daily, sold-out and no-buyer markets block trades, contracts fill from warehouses and grow with your worth, a bulk melon run pays, every engine tier shortens trips in whole days; a first-time player who borrows the max and always flies the map's ⭐ trade profits on most trips and usually earns a star; a normal order barely moves a price and other ports' prices hold still within a day; prices rise when you buy and fall when you sell, buying and selling straight back always loses money, quotes match real costs, the hold and cash limits, pressure fading, prices staying sane over 50 days, events, interest, the borrowing cap, shipyard and bank rules, warehouses, scoring, travel and the day limit, every encounter choice across 400 seeded trips, a greedy bot that makes money on every seed, raids and patrols, the scanner and decoys, rescue, and loading older saves, the upgrade tree locks, the Trade Computer, and history and badges.
 - Headless Chromium (Playwright, `scripts/smoke.mjs`): title, new run, buy, map, travel, encounters, sell, bank, storage and the end screen at 1280×800 and at 375×740 with touch. No console errors and no sideways scroll at 375px.
 - A separate AI agent (Sonnet) play-tested a full Quick run on desktop and a Classic run on a 375px phone. Its fixes: resuming a run saved mid-trip, a rescue for broke players, no negative high scores, a pirate tip, map layout, 44px tap targets and a softer best trade loop.
 - v1.5 rebalance after founder play-testing: prices fixed per day with gentle trade impact, public prices for every port, milder news swings, fewer and cheaper pirate fights, 2% interest, clearer labels.
