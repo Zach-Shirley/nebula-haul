@@ -17,7 +17,7 @@ import { startStars } from './stars';
 // ---------- Storage ----------
 const SAVE_KEY = 'nebula-haul:save:v2', SCORE_KEY = 'nebula-haul:scores:v2', SET_KEY = 'nebula-haul:settings:v1', CAREER_KEY = 'nebula-haul:career:v1';
 interface ScoreRow { score: number; rank: string; date: string; stars?: number; daily?: string }
-const settings = { music: true, sfx: true, seenHow: false, ...readJSON<Record<string, boolean>>(SET_KEY, {}) };
+const settings = { music: true, sfx: true, ...readJSON<Record<string, boolean>>(SET_KEY, {}) };
 function readJSON<T>(k: string, d: T): T { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) as T : d; } catch { return d; } }
 function writeJSON(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full or blocked */ } }
 const saveSettings = () => writeJSON(SET_KEY, settings);
@@ -451,7 +451,7 @@ function maybeCrew() {
     toast(`<b>${MATE[c].name}</b> joins your crew!`, 'good');
   };
   openModal(`<h2>${first ? 'Who flies with you?' : 'Room for one more!'}</h2>
-    <p class="tag">Pick one. They stay for the whole ${E.isCareer(s) ? 'career' : 'run'}.</p>
+    <p class="tag">${first ? 'You buy goods where they are cheap and sell them where they are wanted.<br>' : ''}Pick one helper. They stay for the whole ${E.isCareer(s) ? 'career' : 'run'}.</p>
     <div class="mates">${who.map((c, i) => `<button class="mate" data-mate="${c}" style="--c:${MATE[c].color}"><kbd>${i + 1}</kbd>${crewArt(c, 96)}
       <div>${mateText(c)}<em>${MATE[c].plan}</em></div></button>`).join('')}</div>`,
   { dismissable: false, cls: 'crewm', keys: e => { const n = parseInt(e.key, 10); if (n >= 1 && n <= who.length) { pick(who[n - 1]); } return e.key !== 'Tab' && e.key !== 'Enter' && e.key !== ' '; } });
