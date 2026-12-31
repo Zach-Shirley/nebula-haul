@@ -633,3 +633,5 @@ body:has(.travel.show:not(.fade)) .game { opacity: 0; pointer-events: none; }
   section.title .title-art { display: none; }
   section.title .logo { font-size: 38px; }
 }
+/* sideways phones, before the first trip: the guide in the market comes first, or it starts below the screen */
+@media (max-width: 899px) and (max-height: 500px) and (orientation: landscape) { .cols > :has(.first-trip) { order: -2; } }
