@@ -243,9 +243,9 @@ function showHow() {
   openModal(`
     <h2>How to play</h2>
     <ol class="how steps">
-      <li><span>🚀</span><div><b>Tap Travel.</b> The map shows what each port pays. The ⭐ is the best good to carry there.</div></li>
-      <li><span>📦</span><div><b>Buy that good</b> in the market, as much as you can.</div></li>
-      <li><span>💰</span><div><b>Fly there and sell it.</b> Then do it again, with more money.</div></li>
+      <li><span>🚀</span><div><b>Pick a trip.</b> Each card shows the cargo, what it should earn, how long it takes and any extra. One tap loads it and flies.</div></li>
+      <li><span>💰</span><div><b>Sell all</b> when you land. Then pick again, with more money.</div></li>
+      <li><span>🗺️</span><div><b>Or do it your way.</b> Buy any goods you like, then tap <b>Travel</b> and choose any port. The ⭐ is the best good to carry there.</div></li>
       <li><span>🛠️</span><div><b>Upgrade your ship.</b> A bigger hold means bigger profits. Watch out for pirates!</div></li>
     </ol>
     <button class="btn primary big" data-close data-autofocus>Let's go!</button>
@@ -389,22 +389,64 @@ function render() {
   save();
 }
 
-/** Until the first trip: what to do, in order. Points at the map's ⭐ line rather than giving the answer away. */
-function firstTrip(s: NonNullable<typeof S>) {
-  if (s.stats.trips > 0) return '';
-  const loaded = E.tradeGoods(s).some(g => s.cargo[g.id] - E.jobCargo(s, g.id) > 0);
-  return `<div class="first-trip"><b>🧭 Your first trip</b>${loaded
-    ? `<p>Cargo aboard. Open the star map, tap the port you picked and press <b>Launch</b>. Sell there for more than you paid.</p>`
-    : `<p>Open the star map and tap a port. Its <b>⭐ line</b> names the good it pays most for. Close the map, <b>Buy</b> that good here, then fly there and sell it.</p>`}
-    <button class="btn" id="ft-map">🚀 Open the star map</button></div>`;
+/** What an extra on a trip says: a picture, a short line, and the small print. */
+function extraText(x: E.Extra, counted = false): [string, string, string] {
+  switch (x.id) {
+    case 'passenger': return ['🧳', `Passenger pays <b>+${fmt(x.value)}</b>`, 'when you land'];
+    case 'buyer': return [GOOD[x.good!].emoji, `Buyer adds <b>+${fmt(x.value)}</b>${x.qty! > 1 ? ' a crate' : ''}`, counted ? 'already counted' : `for up to ${x.qty} crate${x.qty! > 1 ? 's' : ''} of ${GOOD[x.good!].name}`];
+    case 'wreck': return ['🛰️', `Wreck with <b>${fmt(x.value)}</b> inside`, `${Math.round(E.boardOdds(S!) * 100)}% chance it's safe to board`];
+    case 'voucher': return ['🎟️', '<b>40% off</b> one upgrade', 'at the shipyard there'];
+    case 'wind': return ['💨', 'Tail wind: <b>a day faster</b>', 'already counted'];
+  }
+}
+/** The three trips on offer today. Each one loads the cargo named on it and flies, in one tap. */
+function tripBoard(s: E.State) {
+  const list = (s.board?.port === s.port && s.board.day === s.day ? s.board.list : []).filter(t => E.canTravel(s, t.to));
+  if (!list.length) return '';
+  const forSale = E.sellableHere(s);
+  // with cargo to sell, the cards already show what each trip will be worth once it is sold
+  const after = forSale.length ? structuredClone(s) : s;
+  if (forSale.length) E.sellAll(after);
+  const carrying = E.spareCargo(after) > 0;
+  const gain = forSale.reduce((a, x) => a + E.quoteSell(s, x.good, x.n) - Math.round(s.paid[x.good] * x.n), 0);
+  const sellBar = forSale.length ? `<button class="sell-all" id="sell-all"><span>${forSale.slice(0, 4).map(x => `${x.n} ${GOOD[x.good].emoji}`).join(' · ')}</span><b>Sell all</b><em class="${gain >= 0 ? 'pos' : 'neg'}">${gain >= 0 ? '+' : '−'}${fmt(Math.abs(gain))} profit</em></button>` : '';
+  return `<div class="trips"><h3>${s.stats.trips ? 'Where next?' : 'Pick your first trip'}</h3>
+    ${s.stats.trips ? '' : '<p class="trips-how">Buy goods here, sell them for more there. Each trip loads the best goods for you.</p>'}
+    ${sellBar}<div class="trip-cards">${list.map((t, i) => {
+      const d = E.travelDays(s, t.to), load = carrying ? null : E.bestLoad(after, t.to), profit = load ? load.profit : E.carriedProfit(after, t.to), risk = E.dangerLabel(s, t.to);
+      const x = t.extra && extraText(t.extra, true);
+      const cargo = load ? load.good ? `<span class="tc-load">${GOOD[load.good].emoji} <i>×${load.n}</i></span>` : '<span class="tc-load none">No cargo pays there</span>'
+        : `<span class="tc-load"><i>Your cargo</i></span>`;
+      return `<button class="trip-card" data-trip="${i}" style="--c:${PORT[t.to].colors[0]}"><kbd>${i + 1}</kbd>
+        ${planet(t.to, 52)}
+        <div class="tc-where"><b>${PORT[t.to].name}</b><small><span class="tc-days">${d} day${d > 1 ? 's' : ''}</span> · pirates <span class="risk-${risk}">${risk}</span></small></div>
+        <div class="tc-cargo">${cargo}${load && !load.good ? '' : `<b class="${profit >= 0 ? 'pos' : 'neg'}">${profit >= 0 ? '+' : '−'}${fmt(Math.abs(profit))}</b>`}</div>
+        <div class="tc-extra ${t.extra?.id ?? 'plain'}">${x ? `<span>${x[0]}</span><div>${x[1]}<small>${x[2]}</small></div>` : '<span>📈</span><div>Best prices today<small>no extra</small></div>'}</div>
+        <span class="tc-go ${forSale.length ? 'wait' : ''}">${forSale.length ? 'Sell first' : load?.good ? 'Load and fly 🚀' : 'Fly 🚀'}</span></button>`;
+    }).join('')}</div></div>`;
+}
+function takeTrip(i: number) {
+  const s = S!, t = s.board?.list.filter(x => E.canTravel(s, x.to))[i];
+  if (!t || E.daysLeft(s) < 1) return;
+  if (E.sellableHere(s).length) { sellEverything(); return; }
+  if (!E.spareCargo(s)) { const load = E.bestLoad(s, t.to); if (load.good && E.buy(s, load.good, load.n)) { sfx('buy'); toast(`Loaded <b>${load.n} ${GOOD[load.good].emoji} ${GOOD[load.good].name}</b> for ${fmt(load.cost)}`); } }
+  launch(t.to);
+}
+function sellEverything() {
+  const r = E.sellAll(S!);
+  if (!r.got) return;
+  sfx(r.profit > 5000 ? 'cash' : 'sell');
+  render();
+  coinBurst($('#cash-pill'), Math.min(14, 4 + Math.floor(Math.max(0, r.profit) / 8000)));
+  toast(r.profit >= 0 ? `Profit <b>+${fmt(r.profit)}</b>!` : `Lost <b>${fmt(-r.profit)}</b> on that load.`, r.profit >= 0 ? 'good' : 'bad');
 }
 
 function renderMarket() {
   const s = S!;
   const ev = (g: GoodId) => s.events.find(e => e.good === g && (e.port === s.port || e.port === null) && s.day >= e.start && s.day <= e.end);
   $('#market').innerHTML = `
-    <div class="market-head"><h3>Market</h3><small>Prices are set for today. Shops buy back for less than they sell, so sell at a port that pays more.</small></div>
-    ${firstTrip(s)}
+    ${tripBoard(s)}
+    <div class="market-head"><h3>Market</h3><small>Or trade by hand: pick your own goods here, then any port on the star map.</small></div>
     <div class="rows">${E.tradeGoods(s).map(g => {
       const own = s.cargo[g.id], b = E.buyPrice(s, g.id), sp = E.sellPrice(s, g.id), tr = E.trend(s, g.id), e = ev(g.id);
       const pl = own ? (sp >= s.paid[g.id] ? 'up' : 'down') : '';
@@ -423,7 +465,8 @@ function renderMarket() {
     sel = r.dataset.g as GoodId; renderMarket();
   });
   $('#market').querySelectorAll<HTMLElement>('[data-buy]').forEach(b => b.onclick = () => { sel = b.dataset.buy as GoodId; showTrade('buy', sel); });
-  $('#ft-map')?.addEventListener('click', () => { sfx('click'); showMap(); });
+  $('#sell-all')?.addEventListener('click', sellEverything);
+  $('#market').querySelectorAll<HTMLElement>('[data-trip]').forEach(b => b.onclick = () => takeTrip(+b.dataset.trip!));
   $('#market').querySelectorAll<HTMLElement>('[data-sell]').forEach(b => b.onclick = () => { sel = b.dataset.sell as GoodId; showTrade('sell', sel); });
 }
 
@@ -618,6 +661,7 @@ function showMap(initial?: PortId) {
         <div class="dest-head">${planet(target, 52)}<div><h3>${t.name}</h3>
           <p class="dim">${d} day${d > 1 ? 's' : ''} · arrive day ${s.day + d} · pirates <b class="risk-${risk}">${risk}</b>${t.shipyard ? ' · 🛠️' : ''}${t.bank ? ' · 🏦' : ''}</p></div></div>
         ${(s.contracts ?? []).filter(c => c.to === target).map(c => `<p class="advice job">📋 Contract: deliver ${c.qty} ${GOOD[c.good].emoji} here by day ${c.due} for <b class="pos">+${fmt(c.reward)}</b> (you have ${s.cargo[c.good]})</p>`).join('')}
+        ${E.extraTo(s, target) ? (() => { const x = extraText(E.extraTo(s, target!)!); return `<p class="advice trip-extra">${x[0]} ${x[1]} <small>${x[2]}</small></p>`; })() : ''}
         ${hints && hints[target] ? `<p class="advice">🧠 ${hints[target]!.profit > 0 ? `Best haul: ${hints[target]!.good ? `buy ${GOOD[hints[target]!.good!].emoji} ${GOOD[hints[target]!.good!].name} here` : 'sell your cargo there'} for about <b class="pos">+${fmt(hints[target]!.profit)}</b>` : 'No profitable haul to here right now.'}</p>` : ''}
         <p class="dest-tip">${tipLine}</p>
         ${E.mailPay(s, target, s.day + d) ? `<p class="advice mail">${crewArt('postman', 30)} Your Mail Carrier earns about <b class="pos">+${fmt(E.mailPay(s, target, s.day + d))}</b> for docking there</p>` : ''}
@@ -711,8 +755,7 @@ function finishTrip() {
   else if (awayDue) setTimeout(collectAway, 400);
   window.scrollTo({ top: 0 });
   $('#port')?.classList.add('arrive');
-  toast(`Arrived at <b>${PORT[s.port].name}</b> · Day ${s.day}`);
-  if (E.offersHere(s).length && (s.contracts?.length ?? 0) < E.MAX_CONTRACTS && s.day <= 3 && !s.stats.delivered && !E.crewOffer(s).length) setTimeout(() => toast('📋 New jobs on the board here. Press <b>Jobs</b> to see them.'), 600);
+  if (E.offersHere(s).length && (s.contracts?.length ?? 0) < E.MAX_CONTRACTS && s.stats.trips === 2 && !s.stats.delivered && !E.crewOffer(s).length) setTimeout(() => toast('📋 New jobs on the board here. Press <b>Jobs</b> to see them.'), 600);
 }
 
 const ENC_ART: Record<E.Encounter['kind'], [string, string, string]> = {
@@ -1242,6 +1285,8 @@ window.addEventListener('keydown', e => {
   else if (k === 'b') showTrade('buy', sel);
   else if (k === 's') showTrade('sell', sel);
   else if (k === 't' || k === 'm') { if (E.daysLeft(S) > 0) { sfx('click'); showMap(); } else confirmFinish(); }
+  else if (k >= '1' && k <= '3') takeTrip(+k - 1);
+  else if (k === 'a') sellEverything();
   else if (k === 'w') doWait();
   else if (k === 'y') showShipyard();
   else if (k === 'l') showBank();

@@ -1,6 +1,6 @@
 # Space Cargo Trader
 
-**Status: v2.1 with crews and Career mode (December 2026).** Playable on desktop and phones, installable, plays offline.
+**Status: v2.2 with daily trips, crews and Career mode (January 2027).** Playable on desktop and phones, installable, plays offline.
 
 A space trading game. You fly a little cargo ship between eight ports, buying goods where they are cheap and selling them where they are wanted. Prices move with supply and demand, galaxy news and your own trading. Pirates and ion storms lurk on the space lanes, your starting loan grows every day, and the run ends after a set number of days. Finish with as many credits as you can.
 
@@ -43,6 +43,18 @@ Measured by `scripts/arc.ts` (a greedy bot that follows the best trade and takes
 
 A bot takes the best trade instantly; a person spends more time per trip, so the full arc is several hours of play, with haulers adding to it between sessions.
 
+## Three trips a day (v2.2)
+
+Every port puts up three trips each day. Tap one and the game loads the named cargo and flies there. The first is the best plain haul. The other two pay less for the cargo but add something:
+
+- **Passenger:** pays a set amount when you land. **Buyer:** adds money for each crate of one good.
+- **Wreck:** a derelict ship with a known sum inside, if boarding goes well.
+- **Tail wind:** a day faster. **Voucher:** 40% off one upgrade at that port's shipyard.
+
+Extras count however you fly there, so you can still pick your own goods and use the star map. **Sell all** sells everything except contract goods. The board comes from the run's seed, the day and the port, and uses none of the run's random numbers.
+
+Measured on 40 seeds each of Quick and Classic, with random crew: taking a random card ends about level with always flying the best plain haul (255k against 275k, and 1.26M against 1.28M). Choosing by pay per day ends about 50% ahead (412k and 1.91M), and passes over the plain haul on about half of its trips. The Career table above was measured before this.
+
 ## Your crew (v2.1)
 
 Before your first launch you pick one of three crew mates, and more seats open as you fly: after 2 and 5 trips in any run, and after 15 and 35 in a Career. They stay to the end, and each one changes how you trade:
@@ -57,8 +69,8 @@ Who applies depends only on the run's seed, so a Daily Run offers everyone the s
 ## How to play in 30 seconds
 
 1. Pick a run: **Quick Haul** (15 days), **Classic** (30), **Marathon** (50) or the **Daily Run** (20 days in a galaxy that's the same for everyone that day: same prices, news and encounter rolls).
-2. Look at the market. **Buy** something cheap.
-3. Press **Travel**. The star map shows what every port pays today and your profit per crate; the best load you can afford and fit has a ⭐. Launch.
+2. Pick one of the three trips: it loads the cargo and flies. Or **Buy** something cheap yourself.
+3. To go anywhere else, press **Travel**. The star map shows what every port pays today and your profit per crate; the best load you can afford and fit has a ⭐. Launch.
 4. Survive the trip (pay off pirates, run, or fight), then **Sell** for a profit.
 5. Grow: a bigger hold lets you carry pricier goods, a hired Bulk Freighter hauls hundreds of food and ice crates, and contracts get bigger as you get richer. Pay off your loan and repeat until the days run out.
 
@@ -87,7 +99,7 @@ Who applies depends only on the run's seed, so a Daily Run offers everyone the s
 
 ## Controls
 
-Touch or mouse everywhere. Keyboard: ↑↓ pick a good, **B** buy, **S** sell, **T** travel, **W** wait a day, **Y** shipyard, **L** bank, **H** storage, **J** jobs, **F** freighter, **Esc** menu. In the trade sheet ← → change the amount (Shift for 10), **M** max, **Enter** confirm. On the map the number keys pick a port and **Enter** launches. Encounters take **1–3**.
+Touch or mouse everywhere. Keyboard: **1–3** take a trip, **A** sell all, ↑↓ pick a good, **B** buy, **S** sell, **T** travel, **W** wait a day, **Y** shipyard, **L** bank, **H** storage, **J** jobs, **F** freighter, **Esc** menu. In the trade sheet ← → change the amount (Shift for 10), **M** max, **Enter** confirm. On the map the number keys pick a port and **Enter** launches. Encounters take **1–3**.
 
 ## Run it locally
 
@@ -107,7 +119,7 @@ Vite and TypeScript with no runtime dependencies apart from the bundled Outfit f
 
 ## Verification
 
-- `npm test` (77 tests): each crew mate does what the card says and none of them makes buying and selling straight back pay; pirates never take more than the share they promise, freighters carry food and ice only and charge daily, sold-out and no-buyer markets block trades, contracts fill from warehouses and grow with your worth, a bulk melon run pays, every engine tier shortens trips in whole days; a first-time player who borrows the max and always flies the map's ⭐ trade profits on most trips and usually earns a star; a normal order barely moves a price and other ports' prices hold still within a day; prices rise when you buy and fall when you sell, buying and selling straight back always loses money, quotes match real costs, the hold and cash limits, pressure fading, prices staying sane over 50 days, events, interest, the borrowing cap, shipyard and bank rules, warehouses, scoring, travel and the day limit, every encounter choice across 400 seeded trips, a greedy bot that makes money on every seed, raids and patrols, the scanner and decoys, rescue, and loading older saves, the upgrade tree locks, the Trade Computer, and history and badges.
+- `npm test` (87 tests): every extra does what its card says and the trips use none of the run's random numbers; each crew mate does what the card says and none of them makes buying and selling straight back pay; pirates never take more than the share they promise, freighters carry food and ice only and charge daily, sold-out and no-buyer markets block trades, contracts fill from warehouses and grow with your worth, a bulk melon run pays, every engine tier shortens trips in whole days; a first-time player who borrows the max and always flies the map's ⭐ trade profits on most trips and usually earns a star; a normal order barely moves a price and other ports' prices hold still within a day; prices rise when you buy and fall when you sell, buying and selling straight back always loses money, quotes match real costs, the hold and cash limits, pressure fading, prices staying sane over 50 days, events, interest, the borrowing cap, shipyard and bank rules, warehouses, scoring, travel and the day limit, every encounter choice across 400 seeded trips, a greedy bot that makes money on every seed, raids and patrols, the scanner and decoys, rescue, and loading older saves, the upgrade tree locks, the Trade Computer, and history and badges.
 - Headless Chromium (Playwright, `scripts/smoke.mjs`): title, new run, buy, map, travel, encounters, sell, bank, storage and the end screen at 1280×800 and at 375×740 with touch. No console errors and no sideways scroll at 375px.
 - A separate AI agent (Sonnet) play-tested a full Quick run on desktop and a Classic run on a 375px phone. Its fixes: resuming a run saved mid-trip, a rescue for broke players, no negative high scores, a pirate tip, map layout, 44px tap targets and a softer best trade loop.
 - v1.5 rebalance after founder play-testing: prices fixed per day with gentle trade impact, public prices for every port, milder news swings, fewer and cheaper pirate fights, 2% interest, clearer labels.

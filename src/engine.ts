@@ -73,7 +73,7 @@ export interface State {
   events: GameEvent[];
   nextEventId: number;
   seen: Partial<Record<PortId, Seen>>;
-  travel: { from: PortId; to: PortId; days: number } | null;
+  travel: { from: PortId; to: PortId; days: number; extra?: Extra } | null;
   encounter: Encounter | null;
   over: boolean;
   rescued?: boolean;
@@ -84,6 +84,8 @@ export interface State {
   expired?: string[];       // jobs that ran out, shown once then cleared
   notes?: string[];         // other one-off warnings for the screen, e.g. a fee that went on your loan
   dailyKey?: string;        // Daily Run: the day it was started, so finishing after midnight still counts for that day
+  board?: { port: PortId; day: number; list: { to: PortId; extra?: Extra }[] }; // the trips on offer here today
+  voucher?: PortId;         // a shipyard that owes you a cheap upgrade while you stay docked
   crew?: CrewId[];          // who has joined, in order
   docked?: Partial<Record<PortId, number>>; // the day you last left or reached each port, for the Mail Carrier
   // ----- Career only -----
@@ -99,6 +101,9 @@ export interface State {
   haulLog?: number;         // what the fleet earned yesterday
   bounty?: Bounty;          // the wanted pirate captain you are hunting
 }
+
+/** Something extra for flying to one port today. `value` is credits, or credits a crate for a buyer. */
+export interface Extra { id: 'passenger' | 'buyer' | 'wreck' | 'voucher' | 'wind'; value: number; good?: GoodId; qty?: number }
 
 export interface Bounty { name: string; port: PortId; strength: number; reward: number; rep: number; due: number }
 
@@ -186,6 +191,7 @@ export function newGame(mode: ModeId, seed = (Math.random() * 2 ** 31) | 0): Sta
   s.history = [START_CASH - START_DEBT];
   s.visited = ['nova'];
   ensureOffers(s);
+  ensureBoard(s);
   return s;
 }
 
@@ -199,6 +205,7 @@ export const dailyKeyOf = (s: State) => (s.mode === 'daily' ? s.dailyKey ?? dail
 /** Bring an older save up to date (new ports added in v1.1). */
 export function migrate(s: State): State {
   queueMicrotask(() => { if (!s.travel && !s.over && !s.offers?.[s.port]) ensureOffers(s); });
+  if (!s.travel && !s.over) ensureBoard(s);
   s.history ??= [];
   s.visited ??= [s.port];
   // v2.0 added goods: every stock gets the new keys (at zero)
@@ -528,7 +535,8 @@ export const baseDays = (from: PortId, to: PortId) => Math.max(1, Math.round(dis
 export function travelDays(s: State, to: PortId, from: PortId = s.port): number {
   if (to === from) return 0;
   const days = ENGINE_DAYS[engineLvl(s)][Math.min(5, baseDays(from, to)) - 1];
-  return days >= 3 && hasMate(s, 'navigator') ? days - 1 : days;
+  const sail = days >= 3 && hasMate(s, 'navigator') ? days - 1 : days;
+  return from === s.port && sail > 1 && extraTo(s, to)?.id === 'wind' ? sail - 1 : sail;
 }
 export function canTravel(s: State, to: PortId) {
   return !s.over && !s.travel && to !== s.port && travelDays(s, to) <= daysLeft(s) && isOpen(s, to) && !blockade(s, to);
@@ -564,8 +572,9 @@ export function tripCosts(s: State, to: PortId) {
 /** Leave port. Days pass, then maybe something happens on the way. Call arrive() once the encounter is settled. */
 export function depart(s: State, to: PortId): Encounter | null {
   if (!canTravel(s, to)) return null;
-  const days = travelDays(s, to);
-  s.travel = { from: s.port, to, days };
+  const days = travelDays(s, to), extra = extraTo(s, to);
+  s.travel = { from: s.port, to, days, ...(extra ? { extra } : {}) };
+  s.voucher = undefined;
   for (let i = 0; i < days; i++) advanceDay(s);
   s.encounter = rollEncounter(s, to);
   return s.encounter;
@@ -582,6 +591,8 @@ function rollEncounter(s: State, to: PortId): Encounter | null {
   // the wanted captain lurks on the lanes around their port
   const b = s.bounty;
   if (b && s.day <= b.due && (b.port === from || b.port === to) && rand(s) < 0.55) return { kind: 'pirates', strength: b.strength, boss: b.name };
+  const x = s.travel!.extra;
+  if (x?.id === 'wreck') return { kind: 'derelict', good: x.good!, qty: x.qty!, cash: x.value };
   if (rand(s) >= tripRisk(s, to, from)) return null;
   const danger = (portDanger(s, from) + portDanger(s, to)) / 2;
   // Early grace: pirates are rarer in the first days, while the ship has no upgrades.
@@ -861,15 +872,22 @@ export function resolveEncounter(s: State, choice: string): Outcome {
 
 export function arrive(s: State) {
   if (!s.travel || s.encounter) return;
-  const mail = mailPay(s, s.travel.to);
+  const mail = mailPay(s, s.travel.to), x = s.travel.extra;
   if (hasMate(s, 'postman')) s.docked = { ...s.docked, [s.travel.from]: s.day, [s.travel.to]: s.day };
   s.port = s.travel.to;
   s.travel = null;
   s.stats.trips++;
   if (mail) { s.cash += mail; (s.notes ??= []).push(`📮 Mail delivered: +${num(mail)}`); }
   if (!(s.visited ??= []).includes(s.port)) s.visited.push(s.port);
+  if (x?.id === 'passenger') { s.cash += x.value; (s.notes ??= []).push(`⭐ Your passenger pays <b>+${num(x.value)}</b>`); }
+  if (x?.id === 'buyer') {
+    const n = Math.min(x.qty!, s.cargo[x.good!] - jobCargo(s, x.good!));
+    if (n > 0) { s.cash += n * x.value; (s.notes ??= []).push(`⭐ ${GOOD[x.good!].emoji} The buyer adds <b>+${num(n * x.value)}</b> for your ${n} crates. Now sell them!`); }
+  }
+  if (x?.id === 'voucher') { s.voucher = s.port; (s.notes ??= []).push('⭐ 🎟️ One upgrade here is <b>40% off</b> until you leave'); }
   record(s);
   ensureOffers(s);
+  ensureBoard(s);
 }
 
 export function wait(s: State): boolean {
@@ -877,6 +895,7 @@ export function wait(s: State): boolean {
   advanceDay(s);
   record(s);
   ensureOffers(s);
+  ensureBoard(s);
   return true;
 }
 
@@ -952,6 +971,91 @@ function expireContracts(s: State) {
   (s.expired ??= []).push(...late.map(c => `${c.qty} ${GOOD[c.good].name} to ${PORT[c.to].name}`));
 }
 
+// ---------- Trips on offer ----------
+// Each day a port puts up three trips: the best plain haul, and two others that pay less for the cargo but come with
+// something extra. What an extra is worth is set so the best haul wins only about half the time.
+export const VOUCHER_OFF = 0.4;
+export const extraTo = (s: State, to: PortId): Extra | undefined =>
+  s.board && s.board.port === s.port && s.board.day === s.day ? s.board.list.find(t => t.to === to)?.extra : undefined;
+
+export interface Load { good: GoodId | null; n: number; cost: number; profit: number }
+/** The best single load from here to a port, at the prices you know. */
+export function bestLoad(s: State, to: PortId): Load {
+  let best: Load = { good: null, n: 0, cost: 0, profit: 0 };
+  const day = s.day + travelDays(s, to), scan = !!level(s, 'scanner'), x = extraTo(s, to);
+  for (const { id: g } of tradeGoods(s)) {
+    if (!canSellHere(s, g, to)) continue;
+    const n = maxBuy(s, g);
+    if (!n) continue;
+    const cost = quoteBuy(s, g, n), bonus = x?.id === 'buyer' && x.good === g ? x.value * Math.min(n, x.qty!) : 0;
+    const profit = Math.round(quoteSell(s, g, n, to) * (scan ? forecastRatio(s, to, g, day) : 1) + bonus - cost);
+    if (profit > best.profit) best = { good: g, n, cost, profit };
+  }
+  return best;
+}
+/** What the cargo you already carry would make at a port, against what you paid. Contract goods don't count. */
+export function carriedProfit(s: State, to: PortId): number {
+  const day = s.day + travelDays(s, to), scan = !!level(s, 'scanner'), x = extraTo(s, to);
+  let sum = 0;
+  for (const g of GOOD_IDS) {
+    const n = s.cargo[g] - jobCargo(s, g);
+    if (n > 0 && canSellHere(s, g, to)) sum += quoteSell(s, g, n, to) * (scan ? forecastRatio(s, to, g, day) : 1) - s.paid[g] * n + (x?.id === 'buyer' && x.good === g ? x.value * Math.min(n, x.qty!) : 0);
+  }
+  return Math.round(sum);
+}
+/** Goods you could sell here right now, leaving contract goods alone. */
+export const sellableHere = (s: State) => GOOD_IDS.map(g => ({ good: g, n: s.cargo[g] - jobCargo(s, g) })).filter(x => x.n > 0 && canSellHere(s, x.good));
+/** Sells all of it at once. Returns what came in and the profit. */
+export function sellAll(s: State): { got: number; profit: number } {
+  const before = s.stats.profit;
+  const got = sellableHere(s).reduce((a, x) => a + sell(s, x.good, x.n), 0);
+  return { got, profit: s.stats.profit - before };
+}
+
+/** Puts up today's trips. Uses its own random numbers, so prices and news stay the same for everyone on a seed. */
+export function ensureBoard(s: State) {
+  if (s.board?.port === s.port && s.board.day === s.day) return;
+  s.board = undefined;
+  if (s.over || s.travel) return;
+  // plan with the cargo sold, which is the usual first thing to do in port
+  const t: State = structuredClone(s);
+  sellAll(t);
+  const trips = openPorts(t).filter(p => canTravel(t, p.id)).map(p => {
+    const load = bestLoad(t, p.id), days = travelDays(t, p.id);
+    return { to: p.id, days, load, perDay: load.profit / days };
+  }).sort((a, b) => b.perDay - a.perDay);
+  if (!trips.length) return;
+  let r = (s.seed ^ Math.imul(s.day + 1, 0x9e3779b1) ^ Math.imul(PORTS.findIndex(p => p.id === s.port) + 1, 0x85ebca6b)) | 0;
+  const rnd = () => { r = (r + 0x6d2b79f5) | 0; let x = Math.imul(r ^ (r >>> 15), r | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61); return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+  const top = trips[0], list: { to: PortId; extra?: Extra }[] = [{ to: top.to }];
+  const rest = trips.slice(1), used = new Set<Extra['id']>();
+  // a different good or a different length first, so the three don't look alike
+  const unlike = rest.filter(x => x.load.good !== top.load.good || x.days !== top.days);
+  while (list.length < 3 && rest.length) {
+    const from = unlike.filter(x => rest.includes(x)), pool = from.length ? from : rest;
+    const trip = pool[Math.floor(rnd() * Math.min(4, pool.length))];
+    rest.splice(rest.indexOf(trip), 1);
+    // enough to land somewhere between clearly worse and clearly better than the best haul, but never more than that haul
+    const most = Math.max(4000, top.load.profit);
+    const gap = Math.min(most, Math.max(most * 0.2, top.perDay * trip.days * (0.45 + rnd() * 0.75) - trip.load.profit));
+    const round = (n: number) => { const k = n >= 1e5 ? 1000 : n >= 1e4 ? 100 : 50; return Math.max(k, Math.round(n / k) * k); };
+    const can: Extra[] = [{ id: 'passenger', value: round(gap) }];
+    if (trip.load.good) can.push({ id: 'buyer', good: trip.load.good, qty: trip.load.n, value: Math.max(1, Math.round(gap / trip.load.n)) });
+    // the wreck pays half as much again, because boarding can fail
+    can.push({ id: 'wreck', value: round(gap * 1.5), good: 'parts', qty: 2 });
+    if (trip.days > 1 && top.perDay * (trip.days - 1) * 0.6 < trip.load.profit) can.push({ id: 'wind', value: 1 });
+    if (PORT[trip.to].shipyard) {
+      const saves = (['hold', 'engine', 'shields', 'turret', 'afterburner'] as UpgradeId[]).filter(u => !(u === 'hold' && isCareer(s)) && !upgradeLocked(t, u))
+        .map(u => upgradeCost({ ...t, voucher: undefined }, u) ?? Infinity).filter(c => c * (1 - VOUCHER_OFF) < t.cash + trip.load.profit).map(c => c * VOUCHER_OFF);
+      if (saves.some(v => v > gap * 0.5)) can.push({ id: 'voucher', value: VOUCHER_OFF });
+    }
+    const fresh = can.filter(x => !used.has(x.id)), extra = fresh[Math.floor(rnd() * fresh.length)];
+    used.add(extra.id);
+    list.push({ to: trip.to, extra });
+  }
+  s.board = { port: s.port, day: s.day, list };
+}
+
 // ---------- Bulk Freighter ----------
 /** Hire (or swap to) a freighter at any port with a bank. It costs a daily fee, paid each morning. */
 export function hireFreighter(s: State, lvl: number): boolean {
@@ -990,7 +1094,7 @@ export const level = (s: State, u: UpgradeId) => s[u] ?? 0;
 export const yardPrice = (s: State, c: number) => hasMate(s, 'mechanic') ? Math.round(c * 0.7) : c;
 export function upgradeCost(s: State, u: UpgradeId): number | null {
   const lvl = level(s, u), costs = UP_COSTS[u];
-  return lvl + 1 < costs.length ? yardPrice(s, costs[lvl + 1]) : null;
+  return lvl + 1 < costs.length ? Math.round(yardPrice(s, costs[lvl + 1]) * (s.voucher === s.port ? 1 - VOUCHER_OFF : 1)) : null;
 }
 export function upgradeMax(u: UpgradeId) { return UP_COSTS[u].length - 1; }
 /** How a price will have moved by a future day, from the news that will be running then. */
@@ -1034,6 +1138,7 @@ export function upgrade(s: State, u: UpgradeId): boolean {
   const c = upgradeCost(s, u);
   if (c === null || c > s.cash || !PORT[s.port].shipyard || s.travel || upgradeLocked(s, u) || (u === 'hold' && isCareer(s))) return false;
   s.cash -= c;
+  s.voucher = undefined;
   s[u] = level(s, u) + 1;
   return true;
 }
