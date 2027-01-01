@@ -402,15 +402,15 @@ function extraText(x: E.Extra, counted = false): [string, string, string] {
 /** The three trips on offer today. Each one loads the cargo named on it and flies, in one tap. */
 function tripBoard(s: E.State) {
   const list = (s.board?.port === s.port && s.board.day === s.day ? s.board.list : []).filter(t => E.canTravel(s, t.to));
-  if (!list.length) return '';
   const forSale = E.sellableHere(s);
+  if (!list.length && !forSale.length) return '';
   // with cargo to sell, the cards already show what each trip will be worth once it is sold
   const after = forSale.length ? structuredClone(s) : s;
   if (forSale.length) E.sellAll(after);
   const carrying = E.spareCargo(after) > 0;
   const gain = forSale.reduce((a, x) => a + E.quoteSell(s, x.good, x.n) - Math.round(s.paid[x.good] * x.n), 0);
   const sellBar = forSale.length ? `<button class="sell-all" id="sell-all"><span>${forSale.slice(0, 4).map(x => `${x.n} ${GOOD[x.good].emoji}`).join(' · ')}</span><b>Sell all</b><em class="${gain >= 0 ? 'pos' : 'neg'}">${gain >= 0 ? '+' : '−'}${fmt(Math.abs(gain))} profit</em></button>` : '';
-  return `<div class="trips"><h3>${s.stats.trips ? 'Where next?' : 'Pick your first trip'}</h3>
+  return `<div class="trips"><h3>${!list.length ? 'Time to sell' : s.stats.trips ? 'Where next?' : 'Pick your first trip'}</h3>
     ${s.stats.trips ? '' : '<p class="trips-how">Buy goods here, sell them for more there. Each trip loads the best goods for you.</p>'}
     ${sellBar}<div class="trip-cards">${list.map((t, i) => {
       const d = E.travelDays(s, t.to), load = carrying ? null : E.bestLoad(after, t.to), profit = load ? load.profit : E.carriedProfit(after, t.to), risk = E.dangerLabel(s, t.to);
